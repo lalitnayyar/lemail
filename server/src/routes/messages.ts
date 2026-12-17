@@ -17,6 +17,7 @@ const rowView = (r: any) => ({
  * Query: mailboxIds=1,2 | senders=a@b,c@d | labels=X,Y | unread=1 | starred=1
  *        hasAttachment=1 | from=ISO | to=ISO | q=text | folder=INBOX
  *        limit, offset, countOnly
+ *        sort=time|sender|subject|mailbox|snippet (default time) + dir=asc|desc (default desc)
  */
 messagesRouter.get('/', async (req, res) => {
   const p = req.query as Record<string, string>;
@@ -49,6 +50,16 @@ messagesRouter.get('/', async (req, res) => {
 
   if (p.countOnly === '1') return res.json({ total: cnt.rows[0].n });
 
+  const SORTS: Record<string, string> = {
+    time: 'm.received_at',
+    sender: `lower(coalesce(nullif(m.sender_name,''), m.sender_email))`,
+    subject: `lower(coalesce(m.subject,''))`,
+    mailbox: 'lower(mb.name)',
+    snippet: `lower(coalesce(m.snippet,''))`,
+  };
+  const sortCol = SORTS[p.sort] || 'm.received_at';
+  const dir = p.dir === 'asc' ? 'ASC' : 'DESC';
+
   vals.push(limit, offset);
   const r = await query(
     `SELECT m.id, m.mailbox_id, mb.name AS mailbox_name, mb.color AS mailbox_color,
@@ -56,7 +67,7 @@ messagesRouter.get('/', async (req, res) => {
             m.is_read, m.is_starred, m.has_attachment, m.received_at, m.folder
      FROM messages m JOIN mailboxes mb ON mb.id = m.mailbox_id
      ${whereSql}
-     ORDER BY m.received_at DESC
+     ORDER BY ${sortCol} ${dir} NULLS LAST, m.received_at DESC
      LIMIT $${vals.length - 1} OFFSET $${vals.length}`, vals);
 
   res.json({ total: cnt.rows[0].n, messages: r.rows.map(rowView) });

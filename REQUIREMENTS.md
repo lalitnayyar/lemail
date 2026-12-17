@@ -73,6 +73,10 @@ integration, and a floating chat assistant for natural-language email search.
     keyboard `x` toggles the cursor row, `a` selects/deselects all visible.
     A selection action bar offers **MARK READ / MARK UNREAD / CLEAR** —
     applied via `POST /api/messages/read-bulk` without opening messages.
+3c. **Sorting**: every column header (ORIGIN/SUBJECT/REMARKS/FROM/TIME) is
+    clickable — toggles asc/desc, arrow indicator on the active column,
+    server-side via `sort` + `dir` params (time desc default, NULLS LAST,
+    received_at tiebreak). State lives in the URL with the other filters.
 4. Rows animate in-place on: new mail, read-status change, label change.
 5. Board header: clock, total unread, per-mailbox unread badges, sync status ticker.
 6. Density (compact/comfortable) + column visibility config.

@@ -58,14 +58,25 @@ export default function Board() {
 
   const setSpec = (s: FilterSpec) => setSearchParams(specToParams(s));
 
+  const sort = searchParams.get('sort') || 'time';
+  const dir = searchParams.get('dir') === 'asc' ? 'asc' : 'desc';
+  const setSort = (col: string) => {
+    const p = new URLSearchParams(searchParams);
+    if (sort === col) p.set('dir', dir === 'asc' ? 'desc' : 'asc');
+    else { p.set('sort', col); p.set('dir', col === 'time' ? 'desc' : 'asc'); }
+    setSearchParams(p);
+  };
+
   const load = useCallback(async () => {
     const p = specToParams(spec);
     p.set('limit', '300');
+    p.set('sort', sort);
+    p.set('dir', dir);
     const r = await get(`/messages?${p}`);
     setMessages(r.messages);
     setTotal(r.total);
     get('/settings/status').then(setStatus).catch(() => {});
-  }, [spec]);
+  }, [spec, sort, dir]);
 
   useEffect(() => { load(); const t = setInterval(load, REFRESH_MS); return () => clearInterval(t); }, [load]);
 
@@ -131,12 +142,17 @@ export default function Board() {
 
       <FilterBar spec={spec} onChange={setSpec} />
 
-      {/* column headers */}
+      {/* column headers — click to sort */}
       <div className="grid grid-cols-[1.25rem_7rem_1fr_14rem_5rem] md:grid-cols-[1.25rem_8rem_1fr_16rem_6rem_5rem] gap-2 px-4 py-2 text-[10px] tracking-[.3em] text-slate-500 border-b border-board-edge items-center">
         <input type="checkbox" className="flap-check" title="Select all (a)"
           checked={messages.length > 0 && checked.size === messages.length}
           onChange={() => setChecked((s) => s.size === messages.length ? new Set() : new Set(messages.map((m) => m.id)))} />
-        <span>ORIGIN</span><span>FLIGHT / SUBJECT</span><span className="hidden md:block">REMARKS</span><span>FROM</span><span>TIME</span>
+        {([['ORIGIN', 'mailbox', 'text-left'], ['FLIGHT / SUBJECT', 'subject', 'text-left'], ['REMARKS', 'snippet', 'hidden md:block text-left'], ['FROM', 'sender', 'text-left'], ['TIME', 'time', 'text-right']] as const).map(([label, key, cls]) => (
+          <button key={key} onClick={() => setSort(key)}
+            className={`tracking-[.3em] hover:text-slate-300 ${sort === key ? 'text-board-amber' : ''} ${cls}`}>
+            {label}{sort === key && <span className="ml-1">{dir === 'asc' ? '▲' : '▼'}</span>}
+          </button>
+        ))}
       </div>
 
       {/* rows */}
