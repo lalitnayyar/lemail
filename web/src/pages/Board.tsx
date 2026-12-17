@@ -8,6 +8,7 @@ import { FlapText } from '../components/FlapText';
 import { Logo } from '../components/Logo';
 import MessageDetail from '../components/MessageDetail';
 import { originIcon } from '../originIcon';
+import { toast, toastUpdate } from '../toast';
 import { FilterSpec, MessageRow } from '../types';
 
 const REFRESH_MS = 15_000;
@@ -41,6 +42,7 @@ export default function Board() {
   const [cursor, setCursor] = useState(0);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [briefing, setBriefing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const nav = useNavigate();
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -100,7 +102,13 @@ export default function Board() {
 
   const markRead = async (isRead: boolean) => {
     if (!checked.size) return;
-    await post('/messages/read-bulk', { ids: [...checked], isRead });
+    const tid = toast(`MARKING ${checked.size} MESSAGE(S) ${isRead ? 'READ' : 'UNREAD'}…`, 'busy');
+    try {
+      const r = await post('/messages/read-bulk', { ids: [...checked], isRead });
+      toastUpdate(tid, `✓ ${r.updated} MARKED ${isRead ? 'READ' : 'UNREAD'}`, 'ok');
+    } catch (e: any) {
+      toastUpdate(tid, `✗ ${e.message || 'FAILED'}`, 'err');
+    }
     setChecked(new Set());
     load();
   };
@@ -133,6 +141,22 @@ export default function Board() {
         <div className="ml-auto flex items-center gap-4">
           <span className="text-xs text-slate-400">UNREAD <span className="text-board-amber">{status.unread}</span></span>
           <Clock />
+          <button className="badge text-board-cyan hover:bg-board-cyan/10 disabled:opacity-50" disabled={syncing}
+            onClick={async () => {
+              setSyncing(true);
+              const tid = toast('SYNCING ALL MAILBOXES…', 'busy');
+              try {
+                const r = await post('/mailboxes/sync-all');
+                const failed = (r.results || []).filter((x: any) => x.synced < 0).length;
+                toastUpdate(tid, failed ? `SYNC DONE — ${r.total} NEW · ${failed} FAILED` : `SYNC COMPLETE — ${r.total} NEW`, failed ? 'err' : 'ok');
+              } catch (e: any) {
+                toastUpdate(tid, `✗ SYNC FAILED — ${e.message || 'ERROR'}`, 'err');
+              }
+              await load();
+              setSyncing(false);
+            }}>
+            {syncing ? 'SYNCING…' : '⟳ SYNC ALL'}
+          </button>
           <button className="badge text-board-amber hover:bg-board-amber/10" onClick={() => setBriefing(true)}>✦ BRIEFING</button>
           <Link to="/settings" className="badge text-slate-400 hover:text-white">SETTINGS</Link>
           <button className="badge text-slate-500 hover:text-white"
@@ -204,7 +228,7 @@ export default function Board() {
 
       <footer className="px-4 py-1.5 border-t border-board-edge text-[10px] tracking-[.25em] text-slate-600 flex justify-between">
         <span>{total} DEPARTURES · j/k NAVIGATE · ENTER OPEN · X SELECT · a ALL · / SEARCH</span>
-        <span>LEMAIL v0.3.0</span>
+        <span>LEMAIL v0.3.6</span>
       </footer>
 
       {selected !== null && <MessageDetail id={selected} onClose={() => setSelected(null)} />}

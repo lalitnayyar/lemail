@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { del, get, post } from '../api';
+import { toast } from '../toast';
 import { FilterSpec } from '../types';
 
 interface Facets {
@@ -39,6 +40,7 @@ export default function FilterBar({ spec, onChange }: { spec: FilterSpec; onChan
     if (!name) return;
     const r = await post('/filters', { name, spec });
     setPresets([...presets, r.filter]);
+    toast(`PRESET '${name.toUpperCase()}' SAVED`, 'ok');
   };
 
   return (
@@ -69,7 +71,7 @@ export default function FilterBar({ spec, onChange }: { spec: FilterSpec; onChan
         <div className="flex gap-1 ml-auto">
           {presets.map((p) => (
             <button key={p.id} onClick={() => onChange(p.spec)}
-              onContextMenu={(e) => { e.preventDefault(); del(`/filters/${p.id}`).then(() => setPresets(presets.filter((x) => x.id !== p.id))); }}
+              onContextMenu={(e) => { e.preventDefault(); del(`/filters/${p.id}`).then(() => { setPresets(presets.filter((x) => x.id !== p.id)); toast(`PRESET '${p.name.toUpperCase()}' DELETED`, 'ok'); }); }}
               className="badge text-board-green" title="click to apply · right-click to delete">
               {p.name}
             </button>

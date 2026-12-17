@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { post } from '../api';
+import { toast } from '../toast';
 import { FlapText } from './FlapText';
 
 interface BriefAction { label: string; senders: string[]; count?: number }
@@ -41,6 +42,7 @@ export default function BriefingPanel({ onClose, onChanged }: { onClose: () => v
     try {
       const r = await post('/messages/read-bulk', { senders: a.senders, isRead: true });
       setApplied((s) => [...s, `${a.label}: ${r.updated} marked read`]);
+      toast(`✓ ${r.updated} MARKED READ — ${a.label.toUpperCase()}`, 'ok');
       setConfirmAction(null);
       onChanged?.();
     } catch (e: any) {

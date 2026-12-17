@@ -77,8 +77,17 @@ integration, and a floating chat assistant for natural-language email search.
     clickable — toggles asc/desc, arrow indicator on the active column,
     server-side via `sort` + `dir` params (time desc default, NULLS LAST,
     received_at tiebreak). State lives in the URL with the other filters.
+3d. **Activity toasts**: board-styled popup notifications (bottom-left stack)
+    report progress and results for every async event — manual sync-all,
+    bulk mark read/unread, mailbox test/sync/pause/resume, preset
+    save/delete, briefing clean-up actions. Long-running ops show a `busy`
+    toast that persists until completion then flips to ok/err; others
+    auto-dismiss after a configurable duration (default 10s, 3s–60s or
+    sticky, set in Settings → APPEARANCE, stored per-browser).
 4. Rows animate in-place on: new mail, read-status change, label change.
-5. Board header: clock, total unread, per-mailbox unread badges, sync status ticker.
+5. Board header: clock, total unread, per-mailbox unread badges, sync status
+   ticker, **⟳ SYNC ALL** manual-sync button (all enabled mailboxes,
+   concurrent) and **✦ BRIEFING** executive-summary button.
 6. Density (compact/comfortable) + column visibility config.
 7. Theme: dark terminal/amber-on-black default; light variant optional.
 8. Email detail: slide-over panel or route — full body (sanitized HTML + plain text

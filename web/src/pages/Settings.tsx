@@ -4,8 +4,9 @@ import { del, get, post, put } from '../api';
 import { FlapText } from '../components/FlapText';
 import { Logo } from '../components/Logo';
 import { AiProvider, Mailbox } from '../types';
+import { setToastMs, toast, toastMs, toastUpdate } from '../toast';
 
-const TABS = ['MAILBOXES', 'ACCESS REQUESTS', 'AI PROVIDERS', 'SECURITY'] as const;
+const TABS = ['MAILBOXES', 'ACCESS REQUESTS', 'AI PROVIDERS', 'APPEARANCE', 'SECURITY'] as const;
 type Tab = (typeof TABS)[number];
 
 const inputCls = 'w-full bg-board-bg border border-board-edge rounded px-3 py-2 text-sm focus:border-board-amber outline-none';
@@ -30,6 +31,7 @@ export default function Settings() {
         {tab === 'MAILBOXES' && <MailboxesTab />}
         {tab === 'ACCESS REQUESTS' && <AccessTab />}
         {tab === 'AI PROVIDERS' && <AiTab />}
+        {tab === 'APPEARANCE' && <AppearanceTab />}
         {tab === 'SECURITY' && <SecurityTab />}
       </main>
     </div>
@@ -44,7 +46,14 @@ function MailboxesTab() {
   useEffect(() => { load(); }, []);
 
   const act = async (id: number, action: string) => {
-    await post(`/mailboxes/${id}/${action}`).catch((e) => alert(e.message));
+    const tid = action === 'sync' || action === 'test' ? toast(`${action.toUpperCase()} IN PROGRESS…`, 'busy') : 0;
+    try {
+      await post(`/mailboxes/${id}/${action}`);
+      if (tid) toastUpdate(tid, `✓ ${action.toUpperCase()} OK`, 'ok');
+      else toast(`${action.toUpperCase()} APPLIED`, 'ok');
+    } catch (e: any) {
+      if (tid) toastUpdate(tid, `✗ ${e.message}`, 'err'); else toast(`✗ ${e.message}`, 'err');
+    }
     load();
   };
 
@@ -68,7 +77,7 @@ function MailboxesTab() {
             </span>
             <span className="text-xs text-slate-500">{m.unread} unread / {m.total} total</span>
             <div className="ml-auto flex gap-1">
-              <button className="badge text-board-cyan" onClick={() => act(m.id, 'test').then(() => alert('connection OK')).catch(() => {})}>TEST</button>
+              <button className="badge text-board-cyan" onClick={() => act(m.id, 'test')}>TEST</button>
               <button className="badge text-board-cyan" onClick={() => act(m.id, 'sync')}>SYNC</button>
               {m.enabled
                 ? <button className="badge text-board-amber" onClick={() => act(m.id, 'pause')}>PAUSE</button>
@@ -334,6 +343,33 @@ function SecurityTab() {
           UPDATE
         </button>
         {msg && <div className="text-xs text-board-cyan">{msg}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Appearance ----------------
+function AppearanceTab() {
+  const [ms, setMs] = useState(toastMs());
+  const options = [
+    { label: '3 s', v: 3000 }, { label: '5 s', v: 5000 }, { label: '10 s', v: 10000 },
+    { label: '20 s', v: 20000 }, { label: '30 s', v: 30000 }, { label: 'STICKY', v: 0 },
+  ];
+  const save = (v: number) => { setMs(v); setToastMs(v); toast('NOTIFICATION DURATION SAVED', 'ok'); };
+  return (
+    <div className="max-w-md">
+      <h2 className="text-board-amber tracking-widest text-sm mb-4">NOTIFICATIONS</h2>
+      <div className="text-xs text-slate-500 mb-2">Toast pop-ups auto-dismiss after:</div>
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <button key={o.v} onClick={() => save(o.v)}
+            className={`badge ${ms === o.v ? 'text-board-amber border-board-amber' : 'text-slate-400'}`}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <div className="text-xs text-slate-500 mt-3">
+        Progress toasts (SYNCING…, MARKING READ…) stay visible until the action finishes. Click any toast to dismiss it early.
       </div>
     </div>
   );

@@ -85,6 +85,17 @@ mailboxesRouter.post('/:id/sync', async (req, res) => {
   res.json({ synced: n });
 });
 
+/** POST /api/mailboxes/sync-all — force a sync cycle on every enabled mailbox. */
+mailboxesRouter.post('/sync-all', async (_req, res) => {
+  const r = await query('SELECT id, name FROM mailboxes WHERE enabled=true ORDER BY id');
+  const results = await Promise.allSettled(r.rows.map((m) => syncMailbox(m.id)));
+  const out = r.rows.map((m, i) => ({
+    id: m.id, name: m.name,
+    synced: results[i].status === 'fulfilled' ? results[i].value : -1,
+  }));
+  res.json({ results: out, total: out.reduce((a, x) => a + Math.max(0, x.synced || 0), 0) });
+});
+
 mailboxesRouter.post('/:id/pause', async (req, res) => {
   await query(`UPDATE mailboxes SET enabled=false, status='paused' WHERE id=$1`, [req.params.id]);
   res.json({ ok: true });
