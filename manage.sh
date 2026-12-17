@@ -213,9 +213,128 @@ cmd_version() {
 
 cmd_update() { cmd_pull "${BRANCH:-main}" && cmd_deploy && docker image prune -f >/dev/null && ok "pruned old images"; }
 
+# ---------------- interactive menu ----------------
+pause() { read -rp "  ${C_DIM}[enter to continue]${C_OFF} " _ || true; }
+
+pick() { # pick <prompt> <options...> → prints choice index (0-based), empty = back
+  local prompt=$1; shift
+  local i=0
+  for o in "$@"; do printf '  %s%2d)%s %s\n' "$C_INFO" $((++i)) "$C_OFF" "$o" >&2; done
+  printf '   %s0)%s back/exit\n' "$C_DIM" "$C_OFF" >&2
+  local c; ask c "$prompt" ""
+  [[ "$c" =~ ^[0-9]+$ && $c -ge 1 && $c -le $# ]] && echo "$((c-1))" || echo ""
+}
+
+menu_lifecycle() {
+  local opts=("deploy  (pull + build + migrate + restart)" "redeploy (rebuild current code)" "install (first-time setup)" "build" "pull latest from GitHub" "rollback to a ref" "start" "stop" "restart" "update (pull+deploy+prune)" "version")
+  local c; c=$(pick "lifecycle" "${opts[@]}")
+  case "$c" in
+    0) main deploy ;; 1) main redeploy ;; 2) main install ;; 3) main build ;;
+    4) local b; ask b "branch" "main"; main pull "$b" ;;
+    5) local r; ask r "git ref" ""; main rollback "$r" ;;
+    6) main start ;; 7) main stop ;; 8) main restart ;; 9) main update ;; 10) main version ;;
+    *) return ;;
+  esac
+  pause
+}
+
+menu_observe() {
+  local opts=("status" "logs (follow)" "doctor" "ssl status")
+  local c; c=$(pick "observe" "${opts[@]}")
+  case "$c" in
+    0) main status ;; 1) main logs --follow ;; 2) main doctor ;; 3) main ssl ;;
+    *) return ;;
+  esac
+  pause
+}
+
+menu_users() {
+  local opts=("list users" "create user" "reset password" "lock user" "unlock user" "delete user" "access requests" "approve request" "deny request")
+  local c; c=$(pick "users" "${opts[@]}")
+  local a
+  case "$c" in
+    0) main user list ;;
+    1) ask a "email" ""; main user create "$a" ;;
+    2) ask a "email" ""; main user passwd "$a" ;;
+    3) ask a "email" ""; main user lock "$a" ;;
+    4) ask a "email" ""; main user unlock "$a" ;;
+    5) ask a "email" ""; main user delete "$a" ;;
+    6) main user requests ;;
+    7) ask a "request id" ""; main user approve "$a" ;;
+    8) ask a "request id" ""; main user deny "$a" ;;
+    *) return ;;
+  esac
+  pause
+}
+
+menu_mail() {
+  local opts=("list mailboxes" "add Gmail (OAuth or IMAP)" "add other IMAP" "remove mailbox" "test connection" "sync now" "pause mailbox" "resume mailbox" "sync errors")
+  local c; c=$(pick "mailboxes" "${opts[@]}")
+  local a
+  case "$c" in
+    0) main mail list ;;
+    1) main mail add gmail ;;
+    2) main mail add ;;
+    3) ask a "mailbox id" ""; main mail remove "$a" ;;
+    4) ask a "mailbox id" ""; main mail test "$a" ;;
+    5) ask a "mailbox id (or 'all')" "all"; main mail sync "$a" ;;
+    6) ask a "mailbox id" ""; main mail pause "$a" ;;
+    7) ask a "mailbox id" ""; main mail resume "$a" ;;
+    8) ask a "mailbox id" ""; main mail errors "$a" ;;
+    *) return ;;
+  esac
+  pause
+}
+
+menu_ai() {
+  local opts=("list providers" "add provider" "remove provider" "make primary" "test provider" "enable AI" "disable AI" "usage stats")
+  local c; c=$(pick "ai" "${opts[@]}")
+  local a
+  case "$c" in
+    0) main ai list ;;
+    1) ask a "provider (openai|anthropic|gemini|openai_compat)" ""; main ai add "$a" ;;
+    2) ask a "provider id" ""; main ai remove "$a" ;;
+    3) ask a "provider id" ""; main ai primary "$a" ;;
+    4) ask a "provider id" ""; main ai test "$a" ;;
+    5) main ai enable ;; 6) main ai disable ;; 7) main ai usage ;;
+    *) return ;;
+  esac
+  pause
+}
+
+menu_config() {
+  local opts=("show config" "edit .env" "set K=V" "backup now" "restore backup" "shell into app")
+  local c; c=$(pick "config & data" "${opts[@]}")
+  local a
+  case "$c" in
+    0) main config show ;; 1) main config edit ;;
+    2) ask a "KEY=VALUE" ""; main config set "$a" ;;
+    3) main backup ;;
+    4) ask a "backup file (blank = latest list)" ""; main restore "$a" ;;
+    5) main shell ;;
+    *) return ;;
+  esac
+  pause
+}
+
+interactive_menu() {
+  while true; do
+    echo
+    echo "${C_OK}╔══ LEMAIL ADMIN ══╗${C_OFF}  ${C_DIM}$(git rev-parse --short HEAD 2>/dev/null || echo '?') · $(site_url)${C_OFF}"
+    local opts=("🚀 deploy & lifecycle" "📊 status & logs" "👤 users & access" "📬 mailboxes" "🤖 AI providers" "⚙️  config & data" "❓ command reference")
+    local c; c=$(pick "section" "${opts[@]}")
+    case "$c" in
+      0) menu_lifecycle ;; 1) menu_observe ;; 2) menu_users ;;
+      3) menu_mail ;; 4) menu_ai ;; 5) menu_config ;; 6) usage ;;
+      *) echo "bye ✈"; return ;;
+    esac
+  done
+}
+
 usage() {
   cat <<EOF
 lemail manage.sh — commands (add --yes to skip prompts)
+  interactive: run with no args (or 'menu') for the menu interface
 
   lifecycle:   install | pull [branch] | build | deploy | redeploy | rollback <ref>
                start | stop | restart | update | version
@@ -234,8 +353,12 @@ EOF
 
 main() {
   local args=(); for a in "$@"; do [[ "$a" == "--yes" || "$a" == "-y" ]] && ASSUME_YES=1 || args+=("$a"); done
-  set -- "${args[@]:-help}"
   need_env 2>/dev/null || true
+  if [[ ${#args[@]} -eq 0 || "${args[0]}" == "menu" ]]; then
+    if [[ -t 0 ]]; then interactive_menu; return; fi
+    usage; return
+  fi
+  set -- "${args[@]}"
   case "${1:-help}" in
     install)  cmd_install ;;
     pull)     cmd_pull "${2:-main}"; report "pull" ;;
