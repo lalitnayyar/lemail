@@ -5,6 +5,8 @@ build/
 .env.*
 !.env.example
 *.log
+logs/
+.manage-state
 backups/
 data/
 .DS_Store

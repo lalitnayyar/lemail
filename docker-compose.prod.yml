@@ -1,0 +1,19 @@
+# Production overlay: join the VPS's shared Traefik network + label routing.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+services:
+  app:
+    ports: []   # no host ports; Traefik reaches the container directly
+    networks:
+      - internal
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME:-lemail}.rule=Host(`${COMPOSE_PROJECT_NAME:-lemail}.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}`)
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME:-lemail}.entrypoints=websecure
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME:-lemail}.tls.certresolver=letsencrypt
+      - traefik.http.services.${COMPOSE_PROJECT_NAME:-lemail}.loadbalancer.server.port=${APP_PORT:-5678}
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-traefik}
+    external: true

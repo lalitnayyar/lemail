@@ -6,7 +6,8 @@ departure/arrival board — complete with split-flap animations — plus rich
 filtering, multi-mailbox management, multi-LLM AI integration, and a floating
 chat assistant that finds any email with natural language.
 
-> Status: **v0.1.0 — requirements & documentation phase.** See
+> Status: **v0.2.0 — MVP running end-to-end** (auth, mailbox sync, board UI,
+> filters, AI chain, chat, manage.sh). See
 > [REQUIREMENTS.md](REQUIREMENTS.md) for the full spec.
 
 ---
@@ -87,3 +88,4 @@ See `REQUIREMENTS.md` §11 for the complete `manage.sh` command reference.
 | Sl. No | Change Date | Version | Enhancement / Fixes |
 |---:|---|---|---|
 | 1 | 2026-12-17 | v0.1.0 | Initial release — requirements document (REQUIREMENTS.md), README with features/functionalities/user guide. No code yet. |
+| 2 | 2026-12-17 | v0.2.0 | First working build — Express+TS API (auth/JWT, AES-256-GCM creds, Gmail OAuth + IMAP sync via imapflow, FTS filters, LLM primary→fallback chain, chat w/ citations, access-request approval, admin CLI); React+Vite UI (animated login + early-access panel, split-flap departure board, filter bar + saved presets, settings tabs, floating chat widget); Dockerfile + compose (Traefik labels); interactive `manage.sh` (dynamic port, progress, reports). |

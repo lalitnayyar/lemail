@@ -64,6 +64,35 @@ integration, and a floating chat assistant for natural-language email search.
 9. Keyboard navigation: `j/k` move, `Enter` open, `Esc` close, `/` focus search.
 10. Virtualized rendering — smooth at 500+ rows.
 
+### 3a. Brand & Login Screen (animated, on-theme)
+0. **Logo**: eye-catching animated mark — a split-flap tile that rapidly cycles
+   glyphs and snaps onto the "L"/envelope motif, beside a flapping "LEMAIL"
+   wordmark. Implemented as animated SVG/CSS (crisp at any size, themeable),
+   used on the login screen, board header, and as favicon (static SVG variant).
+   Honors `prefers-reduced-motion`.
+1. Modern animated login — the departure-board theme starts at the front door:
+   - Split-flap "LEMAIL" title that flips in character-by-character on load,
+     plus a live row of mock departures animating behind/under the login card.
+   - Animated ambient background (subtle board-glow/scanline or drifting
+     flight-status ticker), respecting `prefers-reduced-motion`.
+   - Boarding-pass–styled login card with flip-in entrance animation.
+   - Status ticker under the form (e.g. "ALL SYSTEMS OPERATIONAL").
+2. First-run path: if no user exists, the same screen becomes the **setup**
+   form (create admin account) — backend `/api/auth/bootstrap`.
+3. Failed login shakes the card + red "DENIED" flap flip; success flips the
+   board to "BOARDING" then transitions into the dashboard.
+4. Same dark terminal theme, monospace typography as the main board.
+5. **Registration = request & approval only** (no open signup):
+   - An animated **"Request Early Access"** panel sits next to the login card —
+     marketing copy ("Your mailboxes. One departure board. Be first on the
+     tarmac.") plus a Name + Email form; submit → flap confirmation
+     "REQUEST LOGGED — YOU'RE ON THE LIST".
+   - Requests land in an `access_requests` queue; **admins approve/deny** via
+     settings UI or `manage.sh user approve <id>` / `user deny <id>`.
+   - Approval creates the user with a generated one-time password shown to
+     the admin (phase 1 has no outbound email — admin shares it manually).
+   - First-run bootstrap (no users at all) still offers inline admin setup.
+
 ## 4. Filtering
 1. Combinable filter facets:
    - Mailbox: All / single / multi-select
@@ -163,6 +192,15 @@ integration, and a floating chat assistant for natural-language email search.
    - Traefik handles HTTPS termination + cert renewal automatically.
    - Local/dev fallback: compose override exposes `APP_PORT` directly with no
      Traefik labels.
+6. **Port management**:
+   - If `APP_PORT` is unset or its port is busy, `manage.sh` picks the **next
+     available port dynamically** (scans upward from 5678).
+   - The resolved port is **persisted per-site** (in `.env` / `.manage-state`) —
+     rebuilds and redeploys reuse the previously configured port for the same
+     `COMPOSE_PROJECT_NAME` rather than allocating a new one.
+   - `deploy`/`install` **prompt to confirm the port** before going live
+     (shows current/proposed value; `Enter` accepts, or type a new port;
+     `--yes` skips confirmation for non-interactive runs).
 3. **Services** (docker-compose): `app` (API + built frontend) and `postgres`.
    Persistent volumes for DB + app data. External network: shared `traefik`
    network on the VPS.
@@ -173,7 +211,19 @@ integration, and a floating chat assistant for natural-language email search.
 
 ## 11. Admin CLI — `manage.sh`
 A single idempotent Bash script at repo root (works over SSH on the VPS and
-locally for dev). All commands non-interactive-friendly (flags + prompts).
+locally for dev).
+
+**Interaction & reporting contract:**
+- **Interactive by default**: menus/prompts for every destructive or
+  consequential action (port choice, restore, rollback, deletes); `--yes` /
+  flags make any command non-interactive.
+- **Live progress**: each command streams step-by-step progress to the prompt —
+  timestamped steps (`[12:01:03] ▸ building image…`), spinners for waits,
+  color-coded ✓/✗/⚠ per step.
+- **Final report**: every command ends with a summary block — what ran,
+  duration, deployed git ref, resolved URL + port, per-step ✓/✗ result,
+  and next suggested action. Reports also appended to `./logs/manage.log`.
+- Confirms the port before deploy/redeploy (see §10.6).
 
 ### Lifecycle / deployment
 - `manage.sh install` — provision VPS: install Docker/Compose, create dirs,
@@ -202,6 +252,10 @@ locally for dev). All commands non-interactive-friendly (flags + prompts).
 - `manage.sh user passwd <email>` — reset password.
 - `manage.sh user lock|unlock <email>` — disable/enable login.
 - `manage.sh user delete <email>` — remove user (confirms).
+- `manage.sh user requests` — list pending early-access requests.
+- `manage.sh user approve <id>` — approve a request → creates user, prints a
+  generated one-time password for the admin to share.
+- `manage.sh user deny <id>` — deny a request.
 
 ### Mail administration
 - `manage.sh mail list` — all configured mailboxes + status + unread counts.

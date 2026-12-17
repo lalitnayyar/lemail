@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# Lemail admin CLI — deployment, users, mailboxes, AI. See REQUIREMENTS.md §11.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# ---------------- config ----------------
+COMPOSE_FILES="-f docker-compose.yml"
+[[ "${LEMAIL_ENV:-prod}" == "prod" && -f docker-compose.prod.yml ]] && COMPOSE_FILES+=" -f docker-compose.prod.yml"
+[[ "${LEMAIL_ENV:-}" == "dev" ]] && COMPOSE_FILES="-f docker-compose.yml"
+STATE_FILE=".manage-state"
+LOG_DIR="logs"; LOG_FILE="$LOG_DIR/manage.log"
+mkdir -p "$LOG_DIR"
+
+# ---------------- pretty output ----------------
+if [[ -t 1 ]]; then
+  C_OK=$'\033[32m'; C_ERR=$'\033[31m'; C_WARN=$'\033[33m'; C_INFO=$'\033[36m'; C_DIM=$'\033[2m'; C_OFF=$'\033[0m'
+else
+  C_OK= C_ERR= C_WARN= C_INFO= C_DIM= C_OFF=
+fi
+STEP_START=0; CMD_START=$(date +%s); REPORT_LINES=()
+
+step()    { STEP_START=$(date +%s); printf '%s▸%s %s\n' "$C_INFO" "$C_OFF" "$*"; }
+ok()      { printf '  %s✓%s %s %s(%ss)%s\n' "$C_OK" "$C_OFF" "$*" "$C_DIM" "$(($(date +%s)-STEP_START))" "$C_OFF"; REPORT_LINES+=("OK   $*"); }
+warn()    { printf '  %s⚠%s %s\n' "$C_WARN" "$C_OFF" "$*"; REPORT_LINES+=("WARN $*"); }
+fail()    { printf '  %s✗%s %s\n' "$C_ERR" "$C_OFF" "$*"; REPORT_LINES+=("FAIL $*"); return 1; }
+info()    { printf '  %s%s%s\n' "$C_DIM" "$*" "$C_OFF"; }
+
+ask() {  # ask <var> <prompt> [default]
+  local var=$1 prompt=$2 def=${3:-}
+  if [[ "${ASSUME_YES:-0}" == "1" ]]; then printf -v "$var" '%s' "$def"; return; fi
+  read -rp "  ${C_INFO}?${C_OFF} ${prompt}${def:+ [${def}]}: " "$var" || true
+  eval "$var=\${$var:-$def}"
+}
+confirm() { # confirm <prompt>
+  [[ "${ASSUME_YES:-0}" == "1" ]] && return 0
+  read -rp "  ${C_WARN}?${C_OFF} $1 [y/N]: " a; [[ "${a,,}" == y* ]]
+}
+
+report() {
+  local title=$1; shift || true
+  echo
+  echo "┌─ LEMAIL REPORT ─ ${title} $(printf '─%.0s' {1..30})" | cut -c1-70
+  for l in "${REPORT_LINES[@]:-}"; do [[ -n "$l" ]] && echo "│  $l"; done
+  echo "│  duration: $(($(date +%s)-CMD_START))s"
+  {
+    echo "===== $(date -Is) ${title} ($(git rev-parse --short HEAD 2>/dev/null || echo '?')) ====="
+    printf '%s\n' "${REPORT_LINES[@]:-}"
+  } >> "$LOG_FILE"
+  echo "└─ logged → $LOG_FILE"
+}
+
+# ---------------- helpers ----------------
+dc() { docker compose $COMPOSE_FILES "$@"; }
+app_cli() { dc exec -T app node dist/cli.js "$@"; }
+env_get() { grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- || true; }
+env_set() {
+  if grep -qE "^$1=" .env 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi
+}
+state_get() { grep -E "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
+state_set() { if grep -qE "^$1=" "$STATE_FILE" 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" "$STATE_FILE"; else echo "$1=$2" >> "$STATE_FILE"; fi; }
+
+port_free() { ! (command -v ss >/dev/null && ss -tln | grep -q ":$1 ") && ! (command -v lsof >/dev/null && lsof -i ":$1" >/dev/null 2>&1); }
+
+resolve_port() {
+  # Reuse persisted port for this site; else find next free from 5678.
+  local saved; saved=$(state_get APP_PORT)
+  local port=${APP_PORT:-$(env_get APP_PORT)}
+  if [[ -n "$saved" ]]; then port=$saved; fi
+  if [[ -n "$port" ]] && port_free "$port"; then echo "$port"; return; fi
+  port=${port:-5678}
+  while ! port_free "$port"; do port=$((port+1)); done
+  echo "$port"
+}
+
+confirm_port() {
+  local proposed; proposed=$(resolve_port)
+  local chosen
+  ask chosen "Web port for ${COMPOSE_PROJECT_NAME:-lemail} (current: ${APP_PORT:-$(env_get APP_PORT):-none})" "$proposed"
+  APP_PORT="$chosen"
+  env_set APP_PORT "$APP_PORT"; state_set APP_PORT "$APP_PORT"
+  ok "port $APP_PORT confirmed"
+}
+
+need_env() {
+  if [[ ! -f .env ]]; then
+    step "creating .env from template"
+    cp .env.example .env
+    local secret; secret=$(openssl rand -hex 32 2>/dev/null || head -c32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    env_set APP_SECRET "$secret"
+    env_set POSTGRES_PASSWORD "$(openssl rand -hex 16 2>/dev/null || head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    env_set DATABASE_URL "postgres://lemail:$(env_get POSTGRES_PASSWORD)@postgres:5432/lemail"
+    ok ".env generated (secrets randomized)"
+  fi
+  set -a; source .env; set +a
+}
+
+site_url() { echo "https://${COMPOSE_PROJECT_NAME:-lemail}.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"; }
+
+# ---------------- commands ----------------
+cmd_install() {
+  need_env
+  step "checking docker"; docker version >/dev/null && ok "docker present" || fail "docker missing"
+  step "checking compose"; docker compose version >/dev/null && ok "compose present" || fail "compose missing"
+  confirm_port
+  step "building + starting"; dc up -d --build && ok "stack started" || fail "startup failed"
+  cmd_bootstrap_admin
+  report "install"; info "site: $(site_url)  port: $APP_PORT"
+}
+
+cmd_bootstrap_admin() {
+  step "admin account"
+  info "create the portal admin if this is first run (also possible via the login screen)"
+  local email; ask email "admin email (blank to skip)" ""
+  [[ -z "$email" ]] && { ok "skipped"; return; }
+  app_cli user create "$email" || warn "admin creation failed (may already exist)"
+}
+
+cmd_pull() {
+  local branch=${1:-main}
+  step "fetching $branch from origin"
+  git fetch origin "$branch" && ok "fetched" || fail "fetch failed"
+  local new; new=$(git rev-list HEAD.."origin/$branch" --oneline | wc -l)
+  info "$new new commit(s) on origin/$branch"
+  git pull --ff-only origin "$branch" && ok "updated to $(git rev-parse --short HEAD)" || fail "pull failed"
+}
+
+cmd_build() { step "building images"; dc build "${@:---quiet}" && ok "build done" || fail "build failed"; }
+
+cmd_deploy() {
+  need_env
+  cmd_pull "${BRANCH:-main}"
+  confirm_port
+  step "backup before deploy"; backup_db "pre-deploy" || warn "backup skipped/failed"
+  step "build + migrate + restart"
+  dc up -d --build && ok "deployed" || fail "deploy failed"
+  app_cli migrate >/dev/null 2>&1 || true
+  step "health check"; sleep 3
+  dc ps app | grep -q "running\|Up" && ok "app healthy" || warn "app not confirmed healthy"
+  report "deploy"; info "site: $(site_url)  port: $APP_PORT  ref: $(git rev-parse --short HEAD)"
+}
+
+cmd_redeploy() {
+  need_env; confirm_port
+  step "rebuild + restart (no pull)"
+  dc up -d --build --force-recreate && ok "redeployed" || fail "redeploy failed"
+  report "redeploy"
+}
+
+cmd_rollback() {
+  local ref=${1:-}
+  [[ -z "$ref" ]] && { git log --oneline -10; ask ref "ref to roll back to" ""; [[ -z "$ref" ]] && return 1; }
+  confirm "roll back to $ref?" || return 1
+  git checkout "$ref" && dc up -d --build && ok "rolled back to $ref" || fail "rollback failed"
+  report "rollback"
+}
+
+backup_db() {
+  local tag=${1:-manual}
+  local f="backups/lemail-${tag}-$(date +%Y%m%d-%H%M%S).sql.gz"
+  mkdir -p backups
+  dc exec -T postgres pg_dump -U "${POSTGRES_USER:-lemail}" "${POSTGRES_DB:-lemail}" | gzip > "$f"
+  echo "$f"
+}
+
+cmd_backup() { step "backing up"; local f; f=$(backup_db manual) && ok "backup → $f" || fail "backup failed"; report "backup"; }
+cmd_restore() {
+  local f=${1:-}; [[ -z "$f" ]] && { ls -t backups/*.sql.gz 2>/dev/null | head -5; ask f "backup file" ""; }
+  [[ -z "$f" || ! -f "$f" ]] && { fail "file not found"; report "restore"; return 1; }
+  confirm "RESTORE $f — overwrites current data?" || return 1
+  step "restoring"
+  gunzip -c "$f" | dc exec -T postgres psql -U "${POSTGRES_USER:-lemail}" "${POSTGRES_DB:-lemail}" >/dev/null && ok "restored" || fail "restore failed"
+  report "restore"
+}
+
+cmd_status() {
+  step "containers"; dc ps; ok "listed"
+  step "app status"; app_cli status 2>/dev/null && ok "app reachable" || warn "app not reachable"
+  step "resources"; docker stats --no-stream --format "  {{.Name}}  cpu={{.CPUPerc}} mem={{.MemUsage}}" 2>/dev/null | head -8 || true
+  step "disk"; df -h . | tail -1 | awk '{print "  "$4" free of "$2" ("$5" used)"}'
+  step "last backup"; ls -t backups/*.sql.gz 2>/dev/null | head -1 | sed 's/^/  /' || info "none"
+  step "version"; info "git: $(git rev-parse --short HEAD 2>/dev/null)  image: $(docker images -q ${COMPOSE_PROJECT_NAME:-lemail}-app 2>/dev/null | head -1)"
+  report "status"
+}
+
+cmd_logs() { dc logs "${@:---tail=100}" app; }
+cmd_doctor() {
+  step "env"; [[ -f .env ]] && ok ".env present" || fail ".env missing"
+  for k in APP_SECRET POSTGRES_PASSWORD DATABASE_URL TRAEFIK_HOST; do
+    [[ -n "$(env_get $k)" ]] && ok "$k set" || warn "$k unset"
+  done
+  step "containers"; dc ps --format "  {{.Name}} {{.Status}}"
+  step "port"; local p; p=$(env_get APP_PORT); [[ -n "$p" ]] && info "configured: $p" || warn "no port configured"
+  step "app health"; app_cli status >/dev/null 2>&1 && ok "app healthy" || warn "app unreachable"
+  step "traefik network"; docker network inspect "${TRAEFIK_NETWORK:-traefik}" >/dev/null 2>&1 && ok "network '${TRAEFIK_NETWORK:-traefik}' exists" || warn "traefik network missing"
+  report "doctor"
+}
+
+cmd_ssl() { # ssl status
+  step "traefik/cert status"
+  docker logs "$(docker ps -qf name=traefik | head -1)" --tail 20 2>/dev/null | grep -i "cert\|acme" || info "no cert log lines (check traefik container)"
+  local host="${COMPOSE_PROJECT_NAME:-lemail}.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"
+  echo | openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null | openssl x509 -noout -dates -issuer 2>/dev/null || warn "could not probe $host:443"
+  report "ssl status"
+}
+
+cmd_version() {
+  echo "ref:    $(git rev-parse --short HEAD 2>/dev/null) ($(git log -1 --format=%s 2>/dev/null | cut -c1-50))"
+  echo "image:  $(docker images ${COMPOSE_PROJECT_NAME:-lemail}-app --format '{{.ID}} {{.CreatedSince}}' | head -1)"
+  echo "uptime: $(dc ps app --format '{{.Status}}' 2>/dev/null)"
+  echo "url:    $(site_url)"
+  report "version"
+}
+
+cmd_update() { cmd_pull "${BRANCH:-main}" && cmd_deploy && docker image prune -f >/dev/null && ok "pruned old images"; }
+
+usage() {
+  cat <<EOF
+lemail manage.sh — commands (add --yes to skip prompts)
+
+  lifecycle:   install | pull [branch] | build | deploy | redeploy | rollback <ref>
+               start | stop | restart | update | version
+  observe:     status | logs [args] | doctor | ssl status
+  users:       user list|create <email>|passwd <email>|lock <email>|unlock <email>|delete <email>
+               user requests | user approve <id> | user deny <id>
+  mail:        mail list | mail add [gmail] | mail remove <id> | mail test <id>
+               mail sync <id|all> | mail pause|resume <id> | mail errors <id>
+  ai:          ai list | ai add [provider] | ai remove <id> | ai primary <id>
+               ai test <id> | ai enable|disable | ai usage
+  config/data: config show|edit|set K=V | backup | restore <file> | shell
+
+env: LEMAIL_ENV=dev for local (no Traefik), BRANCH=<branch> to override pull branch
+EOF
+}
+
+main() {
+  local args=(); for a in "$@"; do [[ "$a" == "--yes" || "$a" == "-y" ]] && ASSUME_YES=1 || args+=("$a"); done
+  set -- "${args[@]:-help}"
+  need_env 2>/dev/null || true
+  case "${1:-help}" in
+    install)  cmd_install ;;
+    pull)     cmd_pull "${2:-main}"; report "pull" ;;
+    build)    cmd_build "${@:2}"; report "build" ;;
+    deploy)   cmd_deploy ;;
+    redeploy) cmd_redeploy ;;
+    rollback) cmd_rollback "${2:-}" ;;
+    start)    dc up -d; ok "started"; report "start" ;;
+    stop)     dc down; ok "stopped"; report "stop" ;;
+    restart)  dc restart; ok "restarted"; report "restart" ;;
+    update)   cmd_update ;;
+    version)  cmd_version ;;
+    status)   cmd_status ;;
+    logs)     shift; cmd_logs "$@" ;;
+    doctor)   cmd_doctor ;;
+    ssl)      cmd_ssl ;;
+    backup)   cmd_backup ;;
+    restore)  cmd_restore "${2:-}" ;;
+    shell)    dc exec app sh ;;
+    config)
+      case "${2:-show}" in
+        show) grep -vE "SECRET|PASSWORD|KEY" .env | sed 's/=.*/=•••/' | grep -v '^#' | grep . || true; grep -E "SECRET|PASSWORD|KEY" .env | sed 's/=.*/=•••masked•••/' ;;
+        edit) "${EDITOR:-vi}" .env ;;
+        set)  env_set "${3%%=*}" "${3#*=}" && ok "set ${3%%=*}" ;;
+      esac ;;
+    user)
+      case "${2:-list}" in
+        list)     app_cli user list ;;
+        create)   app_cli user create "${3:-}" ;;
+        passwd)   app_cli user passwd "${3:-}" ;;
+        lock)     app_cli user lock "${3:-}" ;;
+        unlock)   app_cli user unlock "${3:-}" ;;
+        delete)   confirm "delete user ${3:-}?" && app_cli user delete "${3:-}" ;;
+        requests) app_cli access list ;;
+        approve)  app_cli access approve "${3:-}" ;;
+        deny)     app_cli access deny "${3:-}" ;;
+      esac ; report "user $2" ;;
+    mail)
+      case "${2:-list}" in
+        list)    app_cli mail list ;;
+        add)     app_cli mail add-imap "${3:-}" ;;
+        remove)  confirm "remove mailbox ${3:-}?" && app_cli mail remove "${3:-}" ;;
+        test)    app_cli mail test "${3:-}" ;;
+        sync)    app_cli mail sync "${3:-all}" ;;
+        pause)   app_cli mail pause "${3:-}" ;;
+        resume)  app_cli mail resume "${3:-}" ;;
+        errors)  app_cli mail errors "${3:-}" ;;
+      esac ; report "mail $2" ;;
+    ai)
+      case "${2:-list}" in
+        list)      app_cli ai list ;;
+        add)       app_cli ai add "${3:-}" ;;
+        remove)    confirm "remove provider ${3:-}?" && app_cli ai remove "${3:-}" ;;
+        primary)   app_cli ai primary "${3:-}" ;;
+        test)      app_cli ai test "${3:-}" ;;
+        enable)    app_cli ai enable ;;
+        disable)   app_cli ai disable ;;
+        usage)     app_cli ai usage ;;
+      esac ; report "ai $2" ;;
+    help|*) usage ;;
+  esac
+}
+main "$@"
