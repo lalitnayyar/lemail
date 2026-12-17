@@ -23,7 +23,7 @@ export function Logo({ size = 44, wordmark = true }: { size?: number; wordmark?:
       </svg>
       {wordmark && (
         <div className="leading-none">
-          <FlapText text="LEMAIL" className="text-2xl tracking-widest" stagger={70} />
+          <FlapText text="LEMAIL" className="text-2xl tracking-widest flap-amber" stagger={70} />
           <div className="text-[10px] text-slate-500 tracking-[.3em] mt-1">DEPARTURES · INBOX</div>
         </div>
       )}

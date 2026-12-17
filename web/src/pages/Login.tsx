@@ -65,7 +65,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           <div className="text-xs text-slate-500 tracking-[.3em] mb-1">
             {needsSetup ? 'FIRST DEPARTURE — CREATE ADMIN' : 'BOARDING PASS'}
           </div>
-          <FlapText text={needsSetup ? 'SETUP' : 'SIGN IN'} className="text-3xl mb-5 block" />
+          <FlapText text={needsSetup ? 'SETUP' : 'SIGN IN'} className="text-3xl mb-5 block flap-amber" />
 
           <form onSubmit={submit} className="space-y-3">
             {needsSetup && (
@@ -90,7 +90,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
         {/* early access card */}
         <div className="flip-in flex-1 bg-board-tile/60 border border-board-edge rounded-lg p-6 flex flex-col" style={{ animationDelay: '.15s' }}>
           <div className="text-xs text-slate-500 tracking-[.3em] mb-1">EARLY ACCESS</div>
-          <FlapText text="GET ON LIST" className="text-3xl mb-4 block" stagger={40} />
+          <FlapText text="GET ON LIST" className="text-3xl mb-4 block flap-amber" stagger={40} />
           <p className="text-sm text-slate-400 leading-relaxed mb-4">
             Your mailboxes. One departure board.{' '}
             <span className="text-board-amber">Be first on the tarmac.</span>

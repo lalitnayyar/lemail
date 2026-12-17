@@ -18,12 +18,21 @@ body {
   background: linear-gradient(180deg, #1c2130 49.5%, #14171f 50.5%);
   border: 1px solid #232838;
   border-radius: 2px;
-  color: #f5c542;
+  color: inherit;             /* color comes from the row (read/unread etc.) */
   font-weight: 600;
   line-height: 1.25;
   padding: 0 .18em;
   position: relative;
 }
+/* clips a FlapText run to the cell so columns stay aligned */
+.flap-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* default accent color where no explicit color is set */
+.flap-amber { color: #f5c542; }
 .flap-char::after {           /* hinge line */
   content: '';
   position: absolute; left: 0; right: 0; top: 50%;

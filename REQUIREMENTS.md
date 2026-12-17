@@ -55,6 +55,15 @@ integration, and a floating chat assistant for natural-language email search.
    sound (toggleable, off by default).
 3. Row fields: sender, subject, mailbox color chip, received time, snippet,
    label chips, unread indicator, attachment icon.
+3a. **Row readability spec**:
+   - Strict column alignment — ORIGIN chip is width-clamped + truncated
+     (display-name prefix, max ~10 chars) so it never bleeds into SUBJECT;
+     flap text runs inside clipped no-wrap containers per cell.
+   - **Read vs unread color coding**: unread = bright subject/snippet/time +
+     amber ● marker; read = dimmed slate across the row.
+   - **Origin icon**: deterministic glyph + color per sender email (hash →
+     glyph/color palettes) shown in the ORIGIN chip + FROM column for
+     instant visual segregation across mailboxes.
 4. Rows animate in-place on: new mail, read-status change, label change.
 5. Board header: clock, total unread, per-mailbox unread badges, sync status ticker.
 6. Density (compact/comfortable) + column visibility config.

@@ -17,7 +17,7 @@ export default function Settings() {
     <div className="min-h-screen board-glow scanlines">
       <header className="flex items-center gap-4 px-4 py-3 border-b border-board-edge">
         <Link to="/"><Logo size={34} /></Link>
-        <FlapText text="SETTINGS" className="text-lg" />
+        <FlapText text="SETTINGS" className="text-lg flap-amber" />
         <Link to="/" className="ml-auto badge text-slate-400 hover:text-white">← BOARD</Link>
       </header>
       <nav className="flex gap-1 px-4 py-2 border-b border-board-edge">

@@ -6,6 +6,7 @@ import FilterBar from '../components/FilterBar';
 import { FlapText } from '../components/FlapText';
 import { Logo } from '../components/Logo';
 import MessageDetail from '../components/MessageDetail';
+import { originIcon } from '../originIcon';
 import { FilterSpec, MessageRow } from '../types';
 
 const REFRESH_MS = 15_000;
@@ -123,26 +124,34 @@ export default function Board() {
       <div ref={listRef} className="flex-1 overflow-y-auto">
         {!messages.length && (
           <div className="p-10 text-center text-slate-500 text-sm">
-            <FlapText text={total === 0 ? 'NO DEPARTURES — ADD A MAILBOX IN SETTINGS' : 'NO MATCHING DEPARTURES'} className="text-lg" />
+            <FlapText text={total === 0 ? 'NO DEPARTURES — ADD A MAILBOX IN SETTINGS' : 'NO MATCHING DEPARTURES'} className="text-lg flap-amber" />
           </div>
         )}
-        {messages.map((m, i) => (
+        {messages.map((m, i) => {
+          const icon = originIcon(m.senderEmail || m.mailboxName);
+          return (
           <div key={m.id} onClick={() => { setCursor(i); setSelected(m.id); }}
-            className={`board-row ${m.isRead ? '' : 'board-row--unread'} grid grid-cols-[7rem_1fr_14rem_5rem] md:grid-cols-[8rem_1fr_16rem_6rem_5rem] gap-2 px-4 py-1.5 border-b border-board-edge/50 cursor-pointer text-sm items-center ${cursor === i ? 'bg-board-edge/40' : ''}`}>
-            <span className="badge justify-self-start" style={{ borderLeftColor: m.mailboxColor, borderLeftWidth: 3, color: m.mailboxColor }}>
-              {m.mailboxName.toUpperCase()}
+            className={`board-row ${m.isRead ? '' : 'board-row--unread'} grid grid-cols-[8.5rem_1fr_14rem_5rem] md:grid-cols-[9rem_1fr_16rem_6rem_5rem] gap-2 px-4 py-1.5 border-b border-board-edge/50 cursor-pointer text-sm items-center ${cursor === i ? 'bg-board-edge/40' : ''}`}>
+            <span className="badge justify-self-start max-w-full truncate min-w-0" style={{ borderLeftColor: m.mailboxColor, borderLeftWidth: 3, color: m.mailboxColor }}>
+              <span className="mr-1" style={{ color: icon.color }}>{icon.glyph}</span>
+              {m.mailboxName.split('@')[0].slice(0, 10).toUpperCase()}
             </span>
-            <span className={`flap-subject truncate ${m.isRead ? 'text-slate-400' : 'text-slate-100'}`}>
+            <span className={`flap-subject flap-line ${m.isRead ? 'text-slate-500' : 'text-slate-100'}`}>
               {!m.isRead && <span className="text-board-amber mr-1">●</span>}
               {m.isStarred && <span className="text-board-amber mr-1">★</span>}
               <FlapText text={m.subject || '(no subject)'} stagger={6} />
               {m.hasAttachment && <span className="ml-2 text-slate-500">📎</span>}
             </span>
-            <span className="hidden md:block truncate text-slate-500 text-xs"><FlapText text={m.snippet || '—'} stagger={2} /></span>
-            <span className="truncate text-xs text-slate-400">{m.senderName || m.senderEmail}</span>
-            <span className="text-xs text-board-amber text-right">{fmt(m.receivedAt)}</span>
+            <span className={`hidden md:block flap-line text-xs ${m.isRead ? 'text-slate-600' : 'text-slate-500'}`}>
+              <FlapText text={m.snippet || '—'} stagger={2} />
+            </span>
+            <span className="truncate text-xs" style={{ color: icon.color }} title={m.senderEmail}>
+              {m.senderName || m.senderEmail}
+            </span>
+            <span className={`text-xs text-right ${m.isRead ? 'text-slate-500' : 'text-board-amber'}`}>{fmt(m.receivedAt)}</span>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <footer className="px-4 py-1.5 border-t border-board-edge text-[10px] tracking-[.25em] text-slate-600 flex justify-between">
