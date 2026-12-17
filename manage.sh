@@ -102,6 +102,7 @@ cmd_install() {
   step "checking docker"; docker version >/dev/null && ok "docker present" || fail "docker missing"
   step "checking compose"; docker compose version >/dev/null && ok "compose present" || fail "compose missing"
   confirm_port
+  step "checking Traefik network"; ensure_traefik_network
   step "building + starting"; dc up -d --build && ok "stack started" || fail "startup failed"
   cmd_bootstrap_admin
   report "install"; info "site: $(site_url)  port: $APP_PORT"
@@ -130,6 +131,7 @@ cmd_deploy() {
   need_env
   cmd_pull "${BRANCH:-main}"
   confirm_port
+  step "checking Traefik network"; ensure_traefik_network
   step "backup before deploy"; backup_db "pre-deploy" || warn "backup skipped/failed"
   step "build + migrate + restart"
   dc up -d --build && ok "deployed" || fail "deploy failed"
@@ -141,6 +143,7 @@ cmd_deploy() {
 
 cmd_redeploy() {
   need_env; confirm_port
+  step "checking Traefik network"; ensure_traefik_network
   step "rebuild + restart (no pull)"
   dc up -d --build --force-recreate && ok "redeployed" || fail "redeploy failed"
   report "redeploy"
@@ -156,10 +159,47 @@ cmd_rollback() {
 
 backup_db() {
   local tag=${1:-manual}
+  if ! dc ps --status running --services 2>/dev/null | grep -qx postgres; then
+    warn "postgres not running — backup skipped"
+    return 1
+  fi
   local f="backups/lemail-${tag}-$(date +%Y%m%d-%H%M%S).sql.gz"
   mkdir -p backups
-  dc exec -T postgres pg_dump -U "${POSTGRES_USER:-lemail}" "${POSTGRES_DB:-lemail}" | gzip > "$f"
+  ( set -o pipefail; dc exec -T postgres pg_dump -U "${POSTGRES_USER:-lemail}" "${POSTGRES_DB:-lemail}" | gzip > "$f" )
+  [[ -s "$f" ]] || { rm -f "$f"; return 1; }
   echo "$f"
+}
+
+ensure_traefik_network() {
+  [[ "${LEMAIL_ENV:-prod}" != "prod" ]] && return 0
+  local net="${TRAEFIK_NETWORK:-traefik}"
+  docker network inspect "$net" >/dev/null 2>&1 && { ok "traefik network '$net'"; return 0; }
+  warn "external network '$net' not found"
+
+  # auto-detect: is a traefik container running? what network is it on?
+  local tc nets=""
+  tc=$(docker ps --format '{{.Names}}' | grep -i traefik | head -1 || true)
+  [[ -n "$tc" ]] && nets=$(docker inspect "$tc" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null)
+  [[ -n "$nets" ]] && info "traefik container '$tc' is attached to: $nets"
+
+  if [[ "${ASSUME_YES:-0}" == "1" ]]; then
+    if [[ -n "$nets" ]]; then net=$(echo "$nets" | awk '{print $1}'); env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK=$net; ok "using detected network '$net'"; return 0; fi
+    docker network create "$net" >/dev/null && ok "network '$net' created" && return 0
+  fi
+
+  echo "  how to proceed:"
+  echo "   1) enter the network name your Traefik stack uses${nets:+ (detected: $nets)}"
+  echo "   2) create a new network named '$net' (attach Traefik to it later)"
+  echo "   3) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
+  local c; ask c "choice" "1"
+  case "$c" in
+    1) local detected; detected=$(echo "$nets" | awk '{print $1}')
+       ask net "traefik network name" "${detected:-$net}"
+       env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK="$net"; ok "TRAEFIK_NETWORK=$net" ;;
+    2) docker network create "$net" >/dev/null && ok "network '$net' created" || fail "could not create network" ;;
+    3) COMPOSE_FILES="-f docker-compose.yml"
+       warn "no-Traefik mode — site will be at http://<vps-ip>:${APP_PORT:-5678} (no auto-HTTPS)" ;;
+  esac
 }
 
 cmd_backup() { step "backing up"; local f; f=$(backup_db manual) && ok "backup → $f" || fail "backup failed"; report "backup"; }
