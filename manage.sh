@@ -58,8 +58,12 @@ dc() {
 app_cli() { dc exec -T app node dist/cli.js "$@"; }
 env_get() { grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- || true; }
 env_set() {
-  # NOTE: values may contain '|' (e.g. Traefik rules "Host(a) || Host(b)") — use '#' delimiter
-  if grep -qE "^$1=" .env 2>/dev/null; then sed -i "s#^$1=.*#$1=$2#" .env; else echo "$1=$2" >> .env; fi
+  # Rewrite-style setter — immune to sed delimiter/metachar issues ('|', '#', backticks, parens).
+  # Newlines/CRs are stripped so a wrapped paste can't split a value into broken lines.
+  local v="${2//$'\n'/}"; v="${v//$'\r'/}"
+  grep -vE "^$1=" .env 2>/dev/null > .env.tmp || true
+  printf '%s=%s\n' "$1" "$v" >> .env.tmp
+  mv .env.tmp .env
 }
 state_get() { grep -E "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
 state_set() { if grep -qE "^$1=" "$STATE_FILE" 2>/dev/null; then sed -i "s#^$1=.*#$1=$2#" "$STATE_FILE"; else echo "$1=$2" >> "$STATE_FILE"; fi; }
@@ -99,7 +103,11 @@ need_env() {
   # defaults for Traefik plumbing (persisted so rebuilds reuse them)
   [[ -z "$(env_get TRAEFIK_MODE)" ]] && env_set TRAEFIK_MODE "auto"
   [[ -z "$(env_get TRAEFIK_DOCKER_NETWORK)" ]] && env_set TRAEFIK_DOCKER_NETWORK "$(env_get COMPOSE_PROJECT_NAME || echo lemail)_internal"
-  set -a; source .env; set +a
+  # Export each KEY=VALUE line literally — NOT `source .env`, which dies on
+  # values containing shell syntax (e.g. TRAEFIK_RULE's `Host(`/`||`).
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && export "$line"
+  done < .env
   sync_traefik_rule
 }
 
@@ -118,7 +126,7 @@ sync_traefik_rule() {
     [[ -z "$d" ]] && continue
     rule+="${rule:+ || }Host(\`$d\`)"
   done
-  [[ -n "$rule" ]] && env_set TRAEFIK_RULE "$rule" && TRAEFIK_RULE="$rule"
+  [[ -n "$rule" ]] && env_set TRAEFIK_RULE "'$rule'" && TRAEFIK_RULE="$rule"
 }
 
 site_url() { local u="" d; for d in $(site_domains); do u+="$u https://$d"; done; echo "${u# }"; }
