@@ -58,10 +58,11 @@ dc() {
 app_cli() { dc exec -T app node dist/cli.js "$@"; }
 env_get() { grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- || true; }
 env_set() {
-  if grep -qE "^$1=" .env 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi
+  # NOTE: values may contain '|' (e.g. Traefik rules "Host(a) || Host(b)") — use '#' delimiter
+  if grep -qE "^$1=" .env 2>/dev/null; then sed -i "s#^$1=.*#$1=$2#" .env; else echo "$1=$2" >> .env; fi
 }
 state_get() { grep -E "^$1=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true; }
-state_set() { if grep -qE "^$1=" "$STATE_FILE" 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" "$STATE_FILE"; else echo "$1=$2" >> "$STATE_FILE"; fi; }
+state_set() { if grep -qE "^$1=" "$STATE_FILE" 2>/dev/null; then sed -i "s#^$1=.*#$1=$2#" "$STATE_FILE"; else echo "$1=$2" >> "$STATE_FILE"; fi; }
 
 port_free() { ! (command -v ss >/dev/null && ss -tln | grep -q ":$1 ") && ! (command -v lsof >/dev/null && lsof -i ":$1" >/dev/null 2>&1); }
 
@@ -99,9 +100,28 @@ need_env() {
   [[ -z "$(env_get TRAEFIK_MODE)" ]] && env_set TRAEFIK_MODE "auto"
   [[ -z "$(env_get TRAEFIK_DOCKER_NETWORK)" ]] && env_set TRAEFIK_DOCKER_NETWORK "$(env_get COMPOSE_PROJECT_NAME || echo lemail)_internal"
   set -a; source .env; set +a
+  sync_traefik_rule
 }
 
-site_url() { echo "https://${COMPOSE_PROJECT_NAME:-lemail}.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"; }
+# Space-separated list of hostnames this site answers on.
+# TRAEFIK_DOMAINS (comma-separated) wins; else derived from project+TRAEFIK_HOST.
+site_domains() {
+  local d="${TRAEFIK_DOMAINS:-$(env_get TRAEFIK_DOMAINS)}"
+  [[ -z "$d" ]] && d="${COMPOSE_PROJECT_NAME:-lemail}.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"
+  echo "$d" | tr ',' ' '
+}
+
+# Generate + persist the Traefik Host() router rule from TRAEFIK_DOMAINS.
+sync_traefik_rule() {
+  local rule="" d
+  for d in $(site_domains); do
+    [[ -z "$d" ]] && continue
+    rule+="${rule:+ || }Host(\`$d\`)"
+  done
+  [[ -n "$rule" ]] && env_set TRAEFIK_RULE "$rule" && TRAEFIK_RULE="$rule"
+}
+
+site_url() { local u="" d; for d in $(site_domains); do u+="$u https://$d"; done; echo "${u# }"; }
 
 # ---------------- commands ----------------
 cmd_install() {
@@ -306,7 +326,7 @@ traefik_install() {
   echo "  ${C_INFO}will install:${C_OFF}"
   info "traefik:v3 container 'traefik' on ports 80+443"
   info "shared docker network '$net'"
-  info "Let's Encrypt (TLS challenge) → *.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"
+  info "Let's Encrypt (TLS challenge) → $(site_domains | sed 's/ / , /g')"
   confirm "proceed with Traefik install?" || { warn "aborted"; return 1; }
 
   step "creating shared network '$net'"
@@ -372,8 +392,10 @@ cmd_doctor() {
 cmd_ssl() { # ssl status
   step "traefik/cert status"
   docker logs "$(docker ps -qf name=traefik | head -1)" --tail 20 2>/dev/null | grep -i "cert\|acme" || info "no cert log lines (check traefik container)"
-  local host="${COMPOSE_PROJECT_NAME:-lemail}.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"
-  echo | openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null | openssl x509 -noout -dates -issuer 2>/dev/null || warn "could not probe $host:443"
+  local d; for d in $(site_domains); do
+    info "probing $d"
+    echo | openssl s_client -connect "$d:443" -servername "$d" 2>/dev/null | openssl x509 -noout -dates -issuer 2>/dev/null || warn "could not probe $d:443"
+  done
   report "ssl status"
 }
 
