@@ -91,6 +91,9 @@ body {
 .board-row:hover { background: #141821; }
 .board-row--unread .flap-subject { color: #fff; }
 .badge { border: 1px solid #232838; border-radius: 3px; padding: 0 6px; font-size: 11px; }
+.flap-check { appearance: none; width: .8rem; height: .8rem; border: 1px solid #3a4156; border-radius: 2px; background: #14171f; cursor: pointer; }
+.flap-check:checked { background: #f5c542; border-color: #f5c542; }
+.flap-check:hover { border-color: #f5c542; }
 
 /* scrollbars */
 *::-webkit-scrollbar { width: 8px; height: 8px; }

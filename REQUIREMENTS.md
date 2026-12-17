@@ -61,9 +61,14 @@ integration, and a floating chat assistant for natural-language email search.
      flap text runs inside clipped no-wrap containers per cell.
    - **Read vs unread color coding**: unread = bright subject/snippet/time +
      amber ● marker; read = dimmed slate across the row.
-   - **Origin icon**: deterministic glyph + color per sender email (hash →
-     glyph/color palettes) shown in the ORIGIN chip + FROM column for
-     instant visual segregation across mailboxes.
+   - **Origin icon**: deterministic glyph + color per **mailbox** (hash →
+     glyph/color palettes) shown in the ORIGIN chip — identical icon for
+     every row of a mailbox for instant visual segregation; the FROM column
+     additionally gets a deterministic per-sender color.
+3b. **Bulk selection**: per-row checkbox + select-all header checkbox;
+    keyboard `x` toggles the cursor row, `a` selects/deselects all visible.
+    A selection action bar offers **MARK READ / MARK UNREAD / CLEAR** —
+    applied via `POST /api/messages/read-bulk` without opening messages.
 4. Rows animate in-place on: new mail, read-status change, label change.
 5. Board header: clock, total unread, per-mailbox unread badges, sync status ticker.
 6. Density (compact/comfortable) + column visibility config.
@@ -140,6 +145,11 @@ integration, and a floating chat assistant for natural-language email search.
 5. AI features (phase 1):
    - Floating-chat natural-language search (§7)
    - One-click email summarization
+   - **Executive briefing** — `✦ BRIEFING` button on the board header opens a
+     slide-over with an AI-written summary of the whole board: headline,
+     key themes w/ counts, action-required items, per-mailbox highlights
+     (`POST /api/ai/briefing` over the 50 most relevant unread+recent rows;
+     regenerable; shows provider/model used)
    - (Optional) smart label suggestions
 6. Usage + cost tracking per provider in settings.
 7. Global AI kill-switch — app fully functional without any LLM configured.

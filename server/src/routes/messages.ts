@@ -94,6 +94,14 @@ messagesRouter.post('/:id/read', async (req, res) => {
   res.json({ ok: true });
 });
 
+/** POST /api/messages/read-bulk { ids: number[], isRead?: boolean } */
+messagesRouter.post('/read-bulk', async (req, res) => {
+  const ids = (req.body?.ids || []).map(Number).filter(Boolean).slice(0, 1000);
+  if (!ids.length) return res.status(400).json({ error: 'ids required' });
+  await query('UPDATE messages SET is_read=$2 WHERE id = ANY($1)', [ids, req.body?.isRead !== false]);
+  res.json({ ok: true, updated: ids.length });
+});
+
 export const filtersRouter = Router();
 filtersRouter.use(requireAuth);
 

@@ -105,3 +105,38 @@ aiRouter.post('/summarize', async (req, res) => {
   if (!res2) return res.status(503).json({ error: 'AI disabled or no providers configured' });
   res.json({ summary: res2.text, model: res2.model, provider: res2.provider });
 });
+
+/** POST /api/ai/briefing — executive summary of the whole board (recent + unread mail). */
+aiRouter.post('/briefing', async (_req, res) => {
+  const r = await query(
+    `SELECT m.subject, m.sender_name, m.sender_email, m.snippet, m.is_read,
+            m.received_at, mb.name AS mailbox_name
+     FROM messages m JOIN mailboxes mb ON mb.id = m.mailbox_id
+     ORDER BY m.is_read ASC, m.received_at DESC
+     LIMIT 50`);
+  if (!r.rowCount) return res.json({ summary: 'NO DEPARTURES — the board is empty.' });
+
+  const unread = r.rows.filter((m) => !m.is_read).length;
+  const mailboxes = [...new Set(r.rows.map((m) => m.mailbox_name))];
+  const lines = r.rows.map((m, i) =>
+    `${i + 1}. [${m.is_read ? 'read' : 'UNREAD'}] ${m.mailbox_name} | ${m.sender_name || m.sender_email} | ${m.subject || '(no subject)'} | ${(m.snippet || '').slice(0, 140)}`
+  ).join('\n');
+
+  const res2 = await runChain([
+    { role: 'system', content:
+      'You are the operations controller of an airport-style email departure board. ' +
+      'Write an executive briefing of this inbox:\n' +
+      '1) HEADLINE — one line capturing the state of the inbox\n' +
+      '2) KEY THEMES — cluster the mail into 2-5 themes with counts\n' +
+      '3) ACTION REQUIRED — anything looking urgent/important (bills, security alerts, replies owed)\n' +
+      '4) PER-MAILBOX — one short line per mailbox\n' +
+      'Use short bullet points, stay under 250 words, no fluff.' },
+    { role: 'user', content:
+      `${unread} unread of ${r.rowCount} recent messages across ${mailboxes.length} mailbox(es) (${mailboxes.join(', ')}):\n\n${lines}` },
+  ], 'briefing');
+  if (!res2) return res.status(503).json({ error: 'AI disabled or no providers configured' });
+  res.json({
+    summary: res2.text, model: res2.model, provider: res2.provider,
+    stats: { scanned: r.rowCount, unread, mailboxes: mailboxes.length },
+  });
+});
