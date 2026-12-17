@@ -189,17 +189,46 @@ ensure_traefik_network() {
 
   echo "  how to proceed:"
   echo "   1) enter the network name your Traefik stack uses${nets:+ (detected: $nets)}"
-  echo "   2) create a new network named '$net' (attach Traefik to it later)"
-  echo "   3) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
-  local c; ask c "choice" "1"
+  echo "   2) INSTALL Traefik now — bundled stack (80/443, Let's Encrypt, docker provider)"
+  echo "   3) create a new network named '$net' (attach your own Traefik to it later)"
+  echo "   4) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
+  local c; ask c "choice" "2"
   case "$c" in
     1) local detected; detected=$(echo "$nets" | awk '{print $1}')
        ask net "traefik network name" "${detected:-$net}"
        env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK="$net"; ok "TRAEFIK_NETWORK=$net" ;;
-    2) docker network create "$net" >/dev/null && ok "network '$net' created" || fail "could not create network" ;;
-    3) COMPOSE_FILES="-f docker-compose.yml"
+    2) traefik_install ;;
+    3) docker network create "$net" >/dev/null && ok "network '$net' created" || fail "could not create network" ;;
+    4) COMPOSE_FILES="-f docker-compose.yml"
        warn "no-Traefik mode — site will be at http://<vps-ip>:${APP_PORT:-5678} (no auto-HTTPS)" ;;
   esac
+}
+
+traefik_install() {
+  local net="${TRAEFIK_NETWORK:-traefik}"
+  step "creating shared network '$net'"
+  docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null
+  ok "network ready"
+
+  local email="${TRAEFIK_EMAIL:-}"
+  ask email "email for Let's Encrypt expiry notices" "$email"
+  [[ -z "$email" ]] && { fail "TRAEFIK_EMAIL required"; return 1; }
+  env_set TRAEFIK_EMAIL "$email"; TRAEFIK_EMAIL="$email"
+
+  step "starting Traefik (ports 80/443)"
+  docker compose -f ops/traefik/docker-compose.traefik.yml --env-file .env up -d \
+    && ok "traefik running" || fail "traefik failed to start"
+  sleep 2
+  docker ps --format '{{.Names}} {{.Status}}' | grep -i traefik || true
+}
+
+traefik_status() {
+  step "traefik container"
+  docker ps -a --format '  {{.Names}}  {{.Status}}  {{.Ports}}' | grep -i traefik || warn "no traefik container"
+  step "network '${TRAEFIK_NETWORK:-traefik}'"
+  docker network inspect "${TRAEFIK_NETWORK:-traefik}" --format '  containers: {{range $k,$v := .Containers}}{{$v.Name}} {{end}}' 2>/dev/null || warn "network missing"
+  step "recent ACME log"
+  docker logs traefik --tail 8 2>/dev/null | grep -i 'acme\|cert\|error' || info "no acme lines yet"
 }
 
 cmd_backup() { step "backing up"; local f; f=$(backup_db manual) && ok "backup → $f" || fail "backup failed"; report "backup"; }
@@ -279,10 +308,11 @@ menu_lifecycle() {
 }
 
 menu_observe() {
-  local opts=("status" "logs (follow)" "doctor" "ssl status")
+  local opts=("status" "logs (follow)" "doctor" "ssl status" "traefik install/status")
   local c; c=$(pick "observe" "${opts[@]}")
   case "$c" in
     0) main status ;; 1) main logs --follow ;; 2) main doctor ;; 3) main ssl ;;
+    4) docker ps --format '{{.Names}}' | grep -qi traefik && main traefik status || main traefik install ;;
     *) return ;;
   esac
   pause
@@ -378,7 +408,7 @@ lemail manage.sh — commands (add --yes to skip prompts)
 
   lifecycle:   install | pull [branch] | build | deploy | redeploy | rollback <ref>
                start | stop | restart | update | version
-  observe:     status | logs [args] | doctor | ssl status
+  observe:     status | logs [args] | doctor | ssl status | traefik install|status
   users:       user list|create <email>|passwd <email>|lock <email>|unlock <email>|delete <email>
                user requests | user approve <id> | user deny <id>
   mail:        mail list | mail add [gmail] | mail remove <id> | mail test <id>
@@ -415,6 +445,7 @@ main() {
     logs)     shift; cmd_logs "$@" ;;
     doctor)   cmd_doctor ;;
     ssl)      cmd_ssl ;;
+    traefik)  case "${2:-status}" in install) traefik_install ;; *) traefik_status ;; esac; report "traefik $2" ;;
     backup)   cmd_backup ;;
     restore)  cmd_restore "${2:-}" ;;
     shell)    dc exec app sh ;;

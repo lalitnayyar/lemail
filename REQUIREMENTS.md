@@ -170,10 +170,12 @@ integration, and a floating chat assistant for natural-language email search.
 
 ## 10. Deployment & Operations — Hostinger VPS
 1. **Target host**: Hostinger VPS, Ubuntu LTS, Docker + Docker Compose.
-2. **Reverse proxy**: **Traefik** — the VPS already runs a shared Traefik
-   instance with a `websecure` entrypoint and a `letsencrypt` certresolver.
-   This project joins the shared external Traefik network and exposes itself
-   via Docker labels (no proxy service in our compose):
+2. **Reverse proxy**: **Traefik** — joins the shared external Traefik network
+   and routes via Docker labels. If the VPS has **no Traefik**, `manage.sh
+   traefik install` provisions a bundled one (`ops/traefik/docker-compose.
+   traefik.yml`: Traefik v3, ports 80/443, Docker provider, Let's Encrypt ACME
+   with `TRAEFIK_EMAIL`); if one exists, the deploy flow auto-detects its
+   network. The app itself carries only labels (no proxy service in compose):
 
    ```yaml
    labels:
@@ -245,6 +247,8 @@ locally for dev).
 - `manage.sh logs [service] [--follow] [--tail N]` — unified/filtered logs.
 - `manage.sh doctor` — health check: ports, TLS cert expiry, env vars present,
   DB connectivity, Gmail OAuth validity per mailbox.
+- `manage.sh traefik install|status` — provision the bundled Traefik stack
+  (network + ACME email prompt + up) or inspect it.
 
 ### User administration
 - `manage.sh user list` — list portal users.
