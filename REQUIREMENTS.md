@@ -191,9 +191,24 @@ integration, and a floating chat assistant for natural-language email search.
    - `COMPOSE_PROJECT_NAME` — becomes the subdomain
      (`${COMPOSE_PROJECT_NAME}.${TRAEFIK_HOST}`, e.g. `lemail.srv1985024.hstgr.cloud`)
    - `APP_PORT` — container port Traefik targets, default `5678`
+   - `TRAEFIK_MODE` — `auto|bridge|host|none` (auto-detected + persisted)
+   - `TRAEFIK_DOCKER_NETWORK` — which container network Traefik uses to reach
+     the app (bridge: the shared net name; host: `${PROJECT}_internal`)
+   - `TRAEFIK_ENTRYPOINT` / `TRAEFIK_CERTRESOLVER` — defaults `websecure` /
+     `letsencrypt`; manage.sh warns on mismatch with the detected container
    - Traefik handles HTTPS termination + cert renewal automatically.
-   - Local/dev fallback: compose override exposes `APP_PORT` directly with no
+   - Local/dev fallback: base compose exposes `APP_PORT` directly with no
      Traefik labels.
+2b. **Traefik detection** (`ensure_traefik_network` in manage.sh): before
+   deploy, inspects Docker for an existing Traefik container and reports
+   name/state/networks/**mode (host vs bridge)**/entrypoints/cert-resolvers,
+   then asks for approval:
+   - **bridge mode** → join the shared external network
+     (`docker-compose.prod-shared.yml`)
+   - **host mode** → labels only; app stays on its internal bridge net and
+     Traefik reaches it by container IP (no shared network needed)
+   - **none** → offer bundled install (`manage.sh traefik install`) or
+     no-Traefik host-port mode — every consequential action is confirmed.
 6. **Port management**:
    - If `APP_PORT` is unset or its port is busy, `manage.sh` picks the **next
      available port dynamically** (scans upward from 5678).

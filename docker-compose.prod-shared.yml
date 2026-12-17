@@ -1,0 +1,12 @@
+# Applied by manage.sh when Traefik runs in BRIDGE mode — joins the app to the
+# shared external network so Traefik can reach it by container name/IP.
+services:
+  app:
+    networks:
+      - internal
+      - traefik
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-traefik}
+    external: true

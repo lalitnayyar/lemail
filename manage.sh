@@ -4,9 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # ---------------- config ----------------
-COMPOSE_FILES="-f docker-compose.yml"
-[[ "${LEMAIL_ENV:-prod}" == "prod" && -f docker-compose.prod.yml ]] && COMPOSE_FILES+=" -f docker-compose.prod.yml"
-[[ "${LEMAIL_ENV:-}" == "dev" ]] && COMPOSE_FILES="-f docker-compose.yml"
 STATE_FILE=".manage-state"
 LOG_DIR="logs"; LOG_FILE="$LOG_DIR/manage.log"
 mkdir -p "$LOG_DIR"
@@ -50,7 +47,14 @@ report() {
 }
 
 # ---------------- helpers ----------------
-dc() { docker compose $COMPOSE_FILES "$@"; }
+dc() {
+  local files="-f docker-compose.yml"
+  if [[ "${LEMAIL_ENV:-prod}" == "prod" && "${TRAEFIK_MODE:-bridge}" != "none" ]]; then
+    files+=" -f docker-compose.prod.yml"
+    [[ "${TRAEFIK_MODE:-bridge}" == "bridge" ]] && files+=" -f docker-compose.prod-shared.yml"
+  fi
+  docker compose $files "$@"
+}
 app_cli() { dc exec -T app node dist/cli.js "$@"; }
 env_get() { grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- || true; }
 env_set() {
@@ -91,6 +95,9 @@ need_env() {
     env_set DATABASE_URL "postgres://lemail:$(env_get POSTGRES_PASSWORD)@postgres:5432/lemail"
     ok ".env generated (secrets randomized)"
   fi
+  # defaults for Traefik plumbing (persisted so rebuilds reuse them)
+  [[ -z "$(env_get TRAEFIK_MODE)" ]] && env_set TRAEFIK_MODE "auto"
+  [[ -z "$(env_get TRAEFIK_DOCKER_NETWORK)" ]] && env_set TRAEFIK_DOCKER_NETWORK "$(env_get COMPOSE_PROJECT_NAME || echo lemail)_internal"
   set -a; source .env; set +a
 }
 
@@ -180,51 +187,89 @@ traefik_containers() {
   done
 }
 
+set_traefik_mode() { # bridge|host|none
+  TRAEFIK_MODE="$1"; env_set TRAEFIK_MODE "$1"
+  state_set TRAEFIK_MODE "$1"
+}
+
 ensure_traefik_network() {
   [[ "${LEMAIL_ENV:-prod}" != "prod" ]] && return 0
+  [[ "${TRAEFIK_MODE:-auto}" == "none" ]] && { info "TRAEFIK_MODE=none — skipping"; return 0; }
+
   local net="${TRAEFIK_NETWORK:-traefik}"
-  docker network inspect "$net" >/dev/null 2>&1 && { ok "traefik network '$net'"; return 0; }
+  local proj_net="$(env_get COMPOSE_PROJECT_NAME || echo "${COMPOSE_PROJECT_NAME:-lemail}")_internal"
+
+  # Fast path: already configured + verified
+  if [[ "${TRAEFIK_MODE:-auto}" == "host" ]]; then
+    ok "TRAEFIK_MODE=host — app reachable via container IP, no shared network needed"
+    return 0
+  fi
+  if [[ "${TRAEFIK_MODE:-auto}" == "bridge" ]] && docker network inspect "$net" >/dev/null 2>&1; then
+    ok "traefik network '$net'"; return 0
+  fi
+  docker network inspect "$net" >/dev/null 2>&1 && { set_traefik_mode bridge; env_set TRAEFIK_DOCKER_NETWORK "$net"; ok "traefik network '$net'"; return 0; }
+
   warn "external network '$net' not found"
 
-  # ---- detection report (presented for approval before any action) ----
+  # ---- detection report ----
   local found; found=$(traefik_containers)
-  echo "  ${C_INFO}detected:${C_OFF}"
+  echo "  ${C_INFO}Traefik detection report:${C_OFF}"
+  local host_mode="" nets=""
   if [[ -n "$found" ]]; then
-    echo "$found" | while IFS='|' read -r c st nets; do
-      info "traefik container '$c' ($st) on networks: $nets"
-    done
+    while IFS='|' read -r c st cnets; do
+      info "container '$c' ($st) networks: $cnets"
+      [[ " $cnets " == *" host "* ]] && host_mode=1
+      [[ -z "$nets" && "$cnets" != *host* ]] && nets="$cnets"
+    done <<< "$found"
+    local tc; tc=$(echo "$found" | head -1 | cut -d'|' -f1)
+    local args; args=$(docker inspect "$tc" --format '{{join .Args " "}} {{join .Config.Cmd " "}}' 2>/dev/null || true)
+    local eps resolvers
+    eps=$(echo "$args" | tr ' ' '\n' | grep -oE 'entrypoints\.[a-zA-Z0-9_-]+' | sort -u | cut -d. -f2 | tr '\n' ' ')
+    resolvers=$(echo "$args" | tr ' ' '\n' | grep -oE 'certificatesresolvers\.[a-zA-Z0-9_-]+' | sort -u | cut -d. -f2 | tr '\n' ' ')
+    info "mode: $([[ -n "$host_mode" ]] && echo 'HOST networking' || echo 'bridge networking') · entrypoints: ${eps:-unknown} · cert resolvers: ${resolvers:-unknown}"
+    [[ -n "$eps" && " $eps " != *" ${TRAEFIK_ENTRYPOINT:-websecure} "* ]] && \
+      warn "your Traefik has no '${TRAEFIK_ENTRYPOINT:-websecure}' entrypoint — set TRAEFIK_ENTRYPOINT=${eps%% *} via config set"
+    [[ -n "$resolvers" && " $resolvers " != *" ${TRAEFIK_CERTRESOLVER:-letsencrypt} "* ]] && \
+      warn "cert resolver '${TRAEFIK_CERTRESOLVER:-letsencrypt}' not found — set TRAEFIK_CERTRESOLVER=${resolvers%% *} via config set"
   else
     info "no existing Traefik container found"
   fi
 
-  local nets=""
-  [[ -n "$found" ]] && nets=$(echo "$found" | head -1 | cut -d'|' -f3)
-
   if [[ "${ASSUME_YES:-0}" == "1" ]]; then
-    if [[ -n "$nets" ]]; then
-      net=$(echo "$nets" | awk '{print $1}')
-      env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK=$net
-      ok "using detected network '$net'"; return 0
-    fi
-    docker network create "$net" >/dev/null && ok "network '$net' created" && return 0
+    if [[ -n "$host_mode" ]]; then set_traefik_mode host; env_set TRAEFIK_DOCKER_NETWORK "$proj_net"; ok "host mode"; return 0; fi
+    if [[ -n "$nets" ]]; then local n; n=$(echo "$nets" | awk '{print $1}'); set_traefik_mode bridge; env_set TRAEFIK_NETWORK "$n"; env_set TRAEFIK_DOCKER_NETWORK "$n"; ok "bridge '$n'"; return 0; fi
+    docker network create "$net" >/dev/null && set_traefik_mode bridge && ok "network '$net' created" && return 0
   fi
 
   echo "  how to proceed:"
-  echo "   1) join an existing Traefik network${nets:+ (detected: $nets)}"
-  echo "   2) INSTALL Traefik — bundled stack (80/443, Let's Encrypt, docker provider)${found:+ — a container already exists, will show details first}"
-  echo "   3) create an empty network named '$net' (attach your own Traefik later)"
-  echo "   4) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
-  local c; ask c "choice" "$([[ -n "$nets" ]] && echo 1 || echo 2)"
-  case "$c" in
-    1) local detected; detected=$(echo "$nets" | awk '{print $1}')
-       ask net "traefik network name" "${detected:-$net}"
-       env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK="$net"; ok "TRAEFIK_NETWORK=$net" ;;
-    2) traefik_install ;;
-    3) confirm "create empty network '$net'?" && docker network create "$net" >/dev/null \
-         && ok "network '$net' created" || fail "could not create network" ;;
-    4) confirm "deploy WITHOUT Traefik (http only on :${APP_PORT:-5678})?" \
-         && { COMPOSE_FILES="-f docker-compose.yml"; warn "no-Traefik mode — http://<vps-ip>:${APP_PORT:-5678}"; } || return 1 ;;
-  esac
+  if [[ -n "$host_mode" ]]; then
+    echo "   1) USE existing host-mode Traefik — app gets labels only, reachable via container IP (recommended)"
+    echo "   2) join a specific bridge network instead"
+    echo "   3) INSTALL a second Traefik (bundled stack — 80/443 conflict risk)"
+    echo "   4) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
+    local c; ask c "choice" "1"
+    case "$c" in
+      1) confirm "use host-mode Traefik for $(site_url)?" && { set_traefik_mode host; env_set TRAEFIK_DOCKER_NETWORK "$proj_net"; ok "TRAEFIK_MODE=host"; } || return 1 ;;
+      2) ask net "shared network name" ""; set_traefik_mode bridge; env_set TRAEFIK_NETWORK "$net"; env_set TRAEFIK_DOCKER_NETWORK "$net" ;;
+      3) traefik_install ;;
+      4) confirm "deploy WITHOUT Traefik (http only on :${APP_PORT:-5678})?" && set_traefik_mode none || return 1 ;;
+    esac
+  else
+    echo "   1) join an existing Traefik bridge network${nets:+ (detected: $nets)}"
+    echo "   2) INSTALL Traefik — bundled stack (80/443, Let's Encrypt, docker provider)${found:+ — a container already exists, will show details first}"
+    echo "   3) create an empty network named '$net' (attach your own Traefik later)"
+    echo "   4) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
+    local c; ask c "choice" "$([[ -n "$nets" ]] && echo 1 || echo 2)"
+    case "$c" in
+      1) local detected; detected=$(echo "$nets" | awk '{print $1}')
+         ask net "traefik network name" "${detected:-$net}"
+         set_traefik_mode bridge; env_set TRAEFIK_NETWORK "$net"; env_set TRAEFIK_DOCKER_NETWORK "$net"; ok "TRAEFIK_NETWORK=$net" ;;
+      2) traefik_install ;;
+      3) confirm "create empty network '$net'?" && docker network create "$net" >/dev/null \
+           && { set_traefik_mode bridge; env_set TRAEFIK_DOCKER_NETWORK "$net"; ok "network '$net' created"; } || fail "could not create network" ;;
+      4) confirm "deploy WITHOUT Traefik (http only on :${APP_PORT:-5678})?" && set_traefik_mode none || return 1 ;;
+    esac
+  fi
 }
 
 traefik_install() {
@@ -239,11 +284,17 @@ traefik_install() {
     done
     if confirm "reuse the existing Traefik (recommended)?"; then
       local existing; existing=$(echo "$found" | head -1 | cut -d'|' -f3 | awk '{print $1}')
-      if [[ -n "$existing" && "$existing" != "$net" ]]; then
-        env_set TRAEFIK_NETWORK "$existing"; TRAEFIK_NETWORK="$existing"
+      local proj_net="$(env_get COMPOSE_PROJECT_NAME || echo "${COMPOSE_PROJECT_NAME:-lemail}")_internal"
+      if [[ "$existing" == "host" ]]; then
+        set_traefik_mode host; env_set TRAEFIK_DOCKER_NETWORK "$proj_net"
+        ok "existing Traefik is host-networked — labels only, reachable via container IP"
+      elif [[ -n "$existing" ]]; then
+        set_traefik_mode bridge; env_set TRAEFIK_NETWORK "$existing"; TRAEFIK_NETWORK="$existing"
+        env_set TRAEFIK_DOCKER_NETWORK "$existing"
         ok "using its network '$existing'"
       else
         docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null
+        set_traefik_mode bridge; env_set TRAEFIK_DOCKER_NETWORK "$net"
         ok "network '$net' ready"
       fi
       return 0
@@ -270,6 +321,8 @@ traefik_install() {
   step "starting Traefik (ports 80/443)"
   docker compose -f ops/traefik/docker-compose.traefik.yml --env-file .env up -d \
     && ok "traefik running" || fail "traefik failed to start"
+  set_traefik_mode bridge
+  env_set TRAEFIK_DOCKER_NETWORK "$net"
   sleep 2
   docker ps --format '{{.Names}} {{.Status}}' | grep -i traefik || true
 }
