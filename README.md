@@ -1,0 +1,89 @@
+# Lemail
+
+**One departure board for all your email.** Lemail aggregates multiple Gmail and
+IMAP mailboxes into a single real-time dashboard styled like an airport
+departure/arrival board — complete with split-flap animations — plus rich
+filtering, multi-mailbox management, multi-LLM AI integration, and a floating
+chat assistant that finds any email with natural language.
+
+> Status: **v0.1.0 — requirements & documentation phase.** See
+> [REQUIREMENTS.md](REQUIREMENTS.md) for the full spec.
+
+---
+
+## Features
+
+- **Unified inbox** — newest-first view across every configured mailbox
+- **Airport departure-board UI** — split-flap flip animation on new/updated
+  mail, optional flip sound, per-mailbox color chips, unread badges
+- **Multi-mailbox support**
+  - Gmail via **OAuth 2.0 + Gmail API** (guided live setup wizard)
+  - Gmail via **IMAP + app password**
+  - Non-Gmail **IMAP** accounts (Outlook, Yahoo, Fastmail, self-hosted…) with
+    provider presets
+- **Powerful filtering** — mailbox (all/one/multi), sender, labels/folders,
+  read/unread, attachments, date range, keyword; combinable + saved presets;
+  shareable URLs
+- **Settings portal** — mailbox CRUD, labels, appearance, sync, AI providers,
+  security
+- **Multi-LLM AI** — OpenAI / Anthropic / Gemini / OpenAI-compatible
+  (Ollama, Azure…), ordered **primary → fallback** chain with auto-failover,
+  per-provider keys/models/timeouts, usage tracking, global kill-switch
+- **Floating chat assistant** — natural-language search across all mailboxes
+  ("invoice from AWS last month"), LLM answers with clickable email citations
+- **Self-hosted** — Docker Compose on a VPS behind Traefik (auto-HTTPS)
+- **`manage.sh` admin CLI** — deploy/redeploy/build/pull/status/logs/user/mail/
+  AI/config/backup administration from one script
+
+## Functionalities
+
+| Area | Details |
+|---|---|
+| Sync | Gmail API: incremental `history.list`; IMAP: UID + UIDVALIDITY, IDLE push or 60s poll |
+| Dashboard | Virtualized board, keyboard nav (j/k/Enter/Esc//), detail slide-over, attachment download |
+| Health | Per-mailbox status (`connected`/`auth-expired`/`error`), sync error log |
+| Security | AES-256-GCM encrypted credentials, sanitized HTML mail, session auth, secrets in `.env` |
+| Ops | Traefik label routing (`lemail.srv1985024.hstgr.cloud`), nightly backups, rollback |
+
+## Tech Stack
+
+- **Frontend:** React 18 + Vite + TypeScript + Tailwind + Framer Motion
+- **Backend:** Node + Express + TypeScript
+- **DB:** Postgres 16 (tsvector full-text search)
+- **Mail:** `googleapis` (Gmail API), `imapflow` (IMAP)
+- **Deploy:** Docker Compose + Traefik (shared VPS instance, Let's Encrypt)
+- **Admin:** `manage.sh` (Bash)
+
+## User Guide
+
+### Prerequisites
+- Docker + Docker Compose (server) — or Node 20+ & pnpm (local dev)
+- For Gmail OAuth mode: a Google Cloud project (the in-app wizard guides you)
+
+### Deploy (VPS)
+```bash
+git clone https://github.com/lalitnayyar/lemail.git && cd lemail
+./manage.sh install        # provisions deps, generates .env, first deploy
+./manage.sh mail add gmail # add a Gmail mailbox (OAuth or IMAP mode)
+./manage.sh mail add imap  # add a non-Gmail IMAP mailbox
+./manage.sh ai add openai  # configure an LLM provider
+./manage.sh status         # health overview
+```
+Open `https://lemail.srv1985024.hstgr.cloud` (or your configured host).
+
+### Daily administration
+```bash
+./manage.sh deploy         # pull latest + build + migrate + restart
+./manage.sh status         # containers, mailbox sync, LLM reachability
+./manage.sh logs --follow  # tail logs
+./manage.sh backup         # timestamped Postgres + data backup
+./manage.sh user create admin@example.com
+```
+
+See `REQUIREMENTS.md` §11 for the complete `manage.sh` command reference.
+
+## Change Management
+
+| Sl. No | Change Date | Version | Enhancement / Fixes |
+|---:|---|---|---|
+| 1 | 2026-12-17 | v0.1.0 | Initial release — requirements document (REQUIREMENTS.md), README with features/functionalities/user guide. No code yet. |
