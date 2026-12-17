@@ -170,42 +170,94 @@ backup_db() {
   echo "$f"
 }
 
+# Find running/all traefik containers; echoes "name|state|networks" lines.
+traefik_containers() {
+  docker ps -a --format '{{.Names}}' | grep -i traefik | while read -r c; do
+    local st nets
+    st=$(docker inspect "$c" --format '{{.State.Status}}' 2>/dev/null)
+    nets=$(docker inspect "$c" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null)
+    echo "$c|$st|$nets"
+  done
+}
+
 ensure_traefik_network() {
   [[ "${LEMAIL_ENV:-prod}" != "prod" ]] && return 0
   local net="${TRAEFIK_NETWORK:-traefik}"
   docker network inspect "$net" >/dev/null 2>&1 && { ok "traefik network '$net'"; return 0; }
   warn "external network '$net' not found"
 
-  # auto-detect: is a traefik container running? what network is it on?
-  local tc nets=""
-  tc=$(docker ps --format '{{.Names}}' | grep -i traefik | head -1 || true)
-  [[ -n "$tc" ]] && nets=$(docker inspect "$tc" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' 2>/dev/null)
-  [[ -n "$nets" ]] && info "traefik container '$tc' is attached to: $nets"
+  # ---- detection report (presented for approval before any action) ----
+  local found; found=$(traefik_containers)
+  echo "  ${C_INFO}detected:${C_OFF}"
+  if [[ -n "$found" ]]; then
+    echo "$found" | while IFS='|' read -r c st nets; do
+      info "traefik container '$c' ($st) on networks: $nets"
+    done
+  else
+    info "no existing Traefik container found"
+  fi
+
+  local nets=""
+  [[ -n "$found" ]] && nets=$(echo "$found" | head -1 | cut -d'|' -f3)
 
   if [[ "${ASSUME_YES:-0}" == "1" ]]; then
-    if [[ -n "$nets" ]]; then net=$(echo "$nets" | awk '{print $1}'); env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK=$net; ok "using detected network '$net'"; return 0; fi
+    if [[ -n "$nets" ]]; then
+      net=$(echo "$nets" | awk '{print $1}')
+      env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK=$net
+      ok "using detected network '$net'"; return 0
+    fi
     docker network create "$net" >/dev/null && ok "network '$net' created" && return 0
   fi
 
   echo "  how to proceed:"
-  echo "   1) enter the network name your Traefik stack uses${nets:+ (detected: $nets)}"
-  echo "   2) INSTALL Traefik now — bundled stack (80/443, Let's Encrypt, docker provider)"
-  echo "   3) create a new network named '$net' (attach your own Traefik to it later)"
+  echo "   1) join an existing Traefik network${nets:+ (detected: $nets)}"
+  echo "   2) INSTALL Traefik — bundled stack (80/443, Let's Encrypt, docker provider)${found:+ — a container already exists, will show details first}"
+  echo "   3) create an empty network named '$net' (attach your own Traefik later)"
   echo "   4) deploy WITHOUT Traefik — host port ${APP_PORT:-5678}, no auto-HTTPS"
-  local c; ask c "choice" "2"
+  local c; ask c "choice" "$([[ -n "$nets" ]] && echo 1 || echo 2)"
   case "$c" in
     1) local detected; detected=$(echo "$nets" | awk '{print $1}')
        ask net "traefik network name" "${detected:-$net}"
        env_set TRAEFIK_NETWORK "$net"; TRAEFIK_NETWORK="$net"; ok "TRAEFIK_NETWORK=$net" ;;
     2) traefik_install ;;
-    3) docker network create "$net" >/dev/null && ok "network '$net' created" || fail "could not create network" ;;
-    4) COMPOSE_FILES="-f docker-compose.yml"
-       warn "no-Traefik mode — site will be at http://<vps-ip>:${APP_PORT:-5678} (no auto-HTTPS)" ;;
+    3) confirm "create empty network '$net'?" && docker network create "$net" >/dev/null \
+         && ok "network '$net' created" || fail "could not create network" ;;
+    4) confirm "deploy WITHOUT Traefik (http only on :${APP_PORT:-5678})?" \
+         && { COMPOSE_FILES="-f docker-compose.yml"; warn "no-Traefik mode — http://<vps-ip>:${APP_PORT:-5678}"; } || return 1 ;;
   esac
 }
 
 traefik_install() {
   local net="${TRAEFIK_NETWORK:-traefik}"
+
+  # ---- never recreate an existing Traefik ----
+  local found; found=$(traefik_containers)
+  if [[ -n "$found" ]]; then
+    echo "  ${C_WARN}Traefik is already installed on this host:${C_OFF}"
+    echo "$found" | while IFS='|' read -r c st nets; do
+      info "'$c' ($st) networks: $nets"
+    done
+    if confirm "reuse the existing Traefik (recommended)?"; then
+      local existing; existing=$(echo "$found" | head -1 | cut -d'|' -f3 | awk '{print $1}')
+      if [[ -n "$existing" && "$existing" != "$net" ]]; then
+        env_set TRAEFIK_NETWORK "$existing"; TRAEFIK_NETWORK="$existing"
+        ok "using its network '$existing'"
+      else
+        docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null
+        ok "network '$net' ready"
+      fi
+      return 0
+    fi
+    confirm "install a SECOND Traefik instance anyway (ports 80/443 conflict risk)?" || { warn "aborted"; return 1; }
+  fi
+
+  # ---- show the plan + get approval ----
+  echo "  ${C_INFO}will install:${C_OFF}"
+  info "traefik:v3 container 'traefik' on ports 80+443"
+  info "shared docker network '$net'"
+  info "Let's Encrypt (TLS challenge) → *.${TRAEFIK_HOST:-srv1985024.hstgr.cloud}"
+  confirm "proceed with Traefik install?" || { warn "aborted"; return 1; }
+
   step "creating shared network '$net'"
   docker network inspect "$net" >/dev/null 2>&1 || docker network create "$net" >/dev/null
   ok "network ready"
