@@ -61,6 +61,10 @@ integration, and a floating chat assistant for natural-language email search.
      flap text runs inside clipped no-wrap containers per cell.
    - **Read vs unread color coding**: unread = bright subject/snippet/time +
      amber ● marker; read = dimmed slate across the row.
+   - All facet chips (mailboxes, labels, senders) are toggle controls —
+     click again to deselect; a **CLEAR** button in the bar and a
+     **↺ RESET FILTERS** button inside the expanded panel reset every
+     filter including the search box and date range.
    - **Origin icon**: deterministic glyph + color per **mailbox** (hash →
      glyph/color palettes) shown in the ORIGIN chip — identical icon for
      every row of a mailbox for instant visual segregation; the FROM column
@@ -146,10 +150,16 @@ integration, and a floating chat assistant for natural-language email search.
    - Floating-chat natural-language search (§7)
    - One-click email summarization
    - **Executive briefing** — `✦ BRIEFING` button on the board header opens a
-     slide-over with an AI-written summary of the whole board: headline,
+     slide-over with an AI-written summary of **all unread mail** (chunked
+     map-reduce when unread > 150; LLM context capped at 600 rows): headline,
      key themes w/ counts, action-required items, per-mailbox highlights
-     (`POST /api/ai/briefing` over the 50 most relevant unread+recent rows;
-     regenerable; shows provider/model used)
+     (`POST /api/ai/briefing`; regenerable; shows provider/model used).
+     The briefing also proposes **bulk clean-up actions** — sender groups it
+     classifies as low-value (promotions/newsletters/alerts) rendered as
+     one-click chips that mark those senders' mail read **only after an
+     explicit user confirmation dialog** (`POST /api/messages/read-bulk`
+     accepts `senders[]`). Falls back to top-sender suggestions when the
+     model returns no actions.
    - (Optional) smart label suggestions
 6. Usage + cost tracking per provider in settings.
 7. Global AI kill-switch — app fully functional without any LLM configured.

@@ -28,6 +28,11 @@ export default function FilterBar({ spec, onChange }: { spec: FilterSpec; onChan
     const cur = spec.labels || [];
     set({ labels: cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l] });
   };
+  const toggleSender = (s: string) => {
+    const cur = spec.senders || [];
+    set({ senders: cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s] });
+  };
+  const clearAll = () => { setQ(''); onChange({}); };
 
   const savePreset = async () => {
     const name = window.prompt('Preset name:');
@@ -59,7 +64,7 @@ export default function FilterBar({ spec, onChange }: { spec: FilterSpec; onChan
           📎 ATTACH
         </button>
         <button onClick={() => setOpen(!open)} className="badge text-slate-400">MORE ▾</button>
-        <button onClick={() => onChange({})} className="badge text-slate-500">CLEAR</button>
+        <button onClick={clearAll} className="badge text-slate-500">CLEAR</button>
         <button onClick={savePreset} className="badge text-board-cyan">SAVE PRESET</button>
         <div className="flex gap-1 ml-auto">
           {presets.map((p) => (
@@ -101,7 +106,7 @@ export default function FilterBar({ spec, onChange }: { spec: FilterSpec; onChan
             <div className="text-slate-500 mb-1 tracking-widest">TOP SENDERS</div>
             <div className="flex flex-wrap gap-1">
               {facets.senders.slice(0, 12).map((s) => (
-                <button key={s.sender_email} onClick={() => set({ senders: [s.sender_email] })}
+                <button key={s.sender_email} onClick={() => toggleSender(s.sender_email)}
                   className={`badge ${spec.senders?.includes(s.sender_email) ? 'text-board-amber border-board-amber' : 'text-slate-400'}`}>
                   {s.sender_email} ({s.n})
                 </button>
@@ -111,12 +116,17 @@ export default function FilterBar({ spec, onChange }: { spec: FilterSpec; onChan
           <div>
             <div className="text-slate-500 mb-1 tracking-widest">DATE RANGE</div>
             <div className="flex gap-1 items-center">
-              <input type="date" onChange={(e) => set({ from: e.target.value ? `${e.target.value}T00:00:00Z` : undefined })}
+              <input type="date" value={spec.from?.slice(0, 10) || ''}
+                onChange={(e) => set({ from: e.target.value ? `${e.target.value}T00:00:00Z` : undefined })}
                 className="bg-board-bg border border-board-edge rounded px-2 py-1" />
               <span className="text-slate-600">→</span>
-              <input type="date" onChange={(e) => set({ to: e.target.value ? `${e.target.value}T23:59:59Z` : undefined })}
+              <input type="date" value={spec.to?.slice(0, 10) || ''}
+                onChange={(e) => set({ to: e.target.value ? `${e.target.value}T23:59:59Z` : undefined })}
                 className="bg-board-bg border border-board-edge rounded px-2 py-1" />
             </div>
+          </div>
+          <div className="w-full flex justify-end">
+            <button onClick={clearAll} className="badge text-slate-500 hover:text-white">↺ RESET FILTERS</button>
           </div>
         </div>
       )}

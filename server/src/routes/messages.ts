@@ -94,12 +94,22 @@ messagesRouter.post('/:id/read', async (req, res) => {
   res.json({ ok: true });
 });
 
-/** POST /api/messages/read-bulk { ids: number[], isRead?: boolean } */
+/** POST /api/messages/read-bulk { ids?: number[], senders?: string[], isRead?: boolean } */
 messagesRouter.post('/read-bulk', async (req, res) => {
+  const isRead = req.body?.isRead !== false;
   const ids = (req.body?.ids || []).map(Number).filter(Boolean).slice(0, 1000);
-  if (!ids.length) return res.status(400).json({ error: 'ids required' });
-  await query('UPDATE messages SET is_read=$2 WHERE id = ANY($1)', [ids, req.body?.isRead !== false]);
-  res.json({ ok: true, updated: ids.length });
+  const senders = (req.body?.senders || []).map((s: any) => String(s).trim().toLowerCase()).filter(Boolean).slice(0, 200);
+  if (!ids.length && !senders.length) return res.status(400).json({ error: 'ids or senders required' });
+  let updated = 0;
+  if (ids.length) {
+    const r = await query('UPDATE messages SET is_read=$2 WHERE id = ANY($1)', [ids, isRead]);
+    updated += r.rowCount || 0;
+  }
+  if (senders.length) {
+    const r = await query('UPDATE messages SET is_read=$2 WHERE lower(sender_email) = ANY($1)', [senders, isRead]);
+    updated += r.rowCount || 0;
+  }
+  res.json({ ok: true, updated });
 });
 
 export const filtersRouter = Router();

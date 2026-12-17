@@ -188,11 +188,11 @@ export default function Board() {
 
       <footer className="px-4 py-1.5 border-t border-board-edge text-[10px] tracking-[.25em] text-slate-600 flex justify-between">
         <span>{total} DEPARTURES · j/k NAVIGATE · ENTER OPEN · X SELECT · a ALL · / SEARCH</span>
-        <span>LEMAIL v0.2.8</span>
+        <span>LEMAIL v0.3.0</span>
       </footer>
 
       {selected !== null && <MessageDetail id={selected} onClose={() => setSelected(null)} />}
-      {briefing && <BriefingPanel onClose={() => setBriefing(false)} />}
+      {briefing && <BriefingPanel onClose={() => setBriefing(false)} onChanged={load} />}
       <ChatWidget onOpenMessage={setSelected} />
     </div>
   );
